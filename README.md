@@ -133,6 +133,7 @@ Isso roda typecheck, testes e build de tudo, e confere se o pacote do Worker é 
 ## Guias
 
 - [Instalação para um time](docs/instalacao.md): do zero até o time conversando com agentes.
+- [Do zero num computador Windows](docs/tutorial-windows/README.md): passo a passo curto, sem WSL, da conta na Cloudflare até o primeiro agente.
 - [Deploy na Cloudflare](docs/deploy-cloudflare.md): recursos, segredos, custos e limites do plano gratuito.
 - [Runner](docs/runner.md): instalação, comandos, isolamento, privacidade e termos de uso.
 - [Confiança](docs/confianca.md): o que um agente pode fazer sozinho, e o que isso não protege.

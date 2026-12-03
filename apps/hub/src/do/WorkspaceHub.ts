@@ -17,7 +17,8 @@ import {
 } from "@puxibot/shared";
 import { publicUrl, type AppEnv } from "../env";
 import { all, first, newId, run } from "../lib/db";
-import type { HubCtx, Presence, Realtime } from "../domain/context";
+import type { DriveOutcome, HubCtx, Presence, Realtime } from "../domain/context";
+import { claimDriveIfFree } from "../domain/drive";
 import { canTalkTo, getAgentRow, maybeWarnBudget } from "../domain/agents";
 import { buildAssignment } from "../domain/assignment";
 import { canSeeChannel, channelAudience, getChannel } from "../domain/channels";
@@ -92,6 +93,8 @@ export class WorkspaceHub extends DurableObject<AppEnv> {
   /** Runners que recusaram um job (em memória; só evita reentregar ao mesmo runner logo em seguida). */
   private rejectedBy = new Map<string, Set<string>>();
   private jobCache = new Map<string, { channelId: string | null; agentId: string; runnerId: string | null; audience: string[] | null }>();
+  /** Requisições esperando a cópia de um arquivo que está no computador do Drive. */
+  private driveWaiters = new Map<string, ((outcome: DriveOutcome) => void)[]>();
 
   // ---------- Infra ----------
   private async workspaceId(wsId?: string): Promise<string> {
@@ -118,6 +121,9 @@ export class WorkspaceHub extends DurableObject<AppEnv> {
       cancelOnRunner: async (jobId, runnerId) => this.sendToRunner(runnerId, { type: "job.cancel", jobId }),
       disconnectRunner: async (runnerId) => this.closeRunner(runnerId),
       disconnectUser: async (userId) => this.closeUser(userId),
+      drivePoke: async (runnerId) => this.sendToRunner(runnerId, { type: "drive.sync" }),
+      driveWait: async (fileId, timeoutMs) => this.waitDrive(fileId, timeoutMs),
+      driveSettle: async (fileId, outcome) => this.settleDrive(fileId, outcome),
     };
     return { env: this.env, wsId, rt };
   }
@@ -276,6 +282,47 @@ export class WorkspaceHub extends DurableObject<AppEnv> {
   async disconnectUser(wsId: string, userId: string): Promise<void> {
     await this.workspaceId(wsId);
     this.closeUser(userId);
+  }
+
+  async drivePoke(wsId: string, runnerId: string): Promise<void> {
+    await this.workspaceId(wsId);
+    this.sendToRunner(runnerId, { type: "drive.sync" });
+  }
+
+  async driveWait(wsId: string, fileId: string, timeoutMs: number): Promise<DriveOutcome> {
+    await this.workspaceId(wsId);
+    return this.waitDrive(fileId, timeoutMs);
+  }
+
+  async driveSettle(wsId: string, fileId: string, outcome: DriveOutcome): Promise<void> {
+    await this.workspaceId(wsId);
+    this.settleDrive(fileId, outcome);
+  }
+
+  /** Quem pediu um arquivo espera aqui até o computador do Drive mandar a cópia (ou o prazo acabar). */
+  private waitDrive(fileId: string, timeoutMs: number): Promise<DriveOutcome> {
+    return new Promise<DriveOutcome>((resolve) => {
+      const list = this.driveWaiters.get(fileId) ?? [];
+      const entry = (outcome: DriveOutcome) => {
+        clearTimeout(timer);
+        resolve(outcome);
+      };
+      const timer = setTimeout(() => {
+        const rest = (this.driveWaiters.get(fileId) ?? []).filter((w) => w !== entry);
+        if (rest.length) this.driveWaiters.set(fileId, rest);
+        else this.driveWaiters.delete(fileId);
+        resolve("timeout");
+      }, Math.max(1, Math.min(timeoutMs, 60_000)));
+      list.push(entry);
+      this.driveWaiters.set(fileId, list);
+    });
+  }
+
+  private settleDrive(fileId: string, outcome: DriveOutcome): void {
+    const list = this.driveWaiters.get(fileId);
+    if (!list) return;
+    this.driveWaiters.delete(fileId);
+    for (const w of list) w(outcome);
   }
 
   // ---------- WebSockets ----------
@@ -598,6 +645,7 @@ export class WorkspaceHub extends DurableObject<AppEnv> {
     };
     ws.serializeAttachment(updated);
     this.send(ws, { type: "welcome", runnerId, userId: att.userId, serverTime: now });
+    if (msg.drive === true) await claimDriveIfFree(db, wsId, runnerId, att.userId);
     await this.publishRunner(wsId, runnerId, true);
     this.publishPresence(att.userId);
     this.needsPump = true;

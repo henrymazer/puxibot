@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { FileArchive, FileAudio, FileImage, FileSpreadsheet, FileText, FileType2, FileVideo, File as FileIcon } from "lucide-react";
 import type { FileDTO } from "@puxibot/shared";
@@ -41,10 +41,12 @@ export function KindIcon({ file, className }: { file: Pick<FileDTO, "mime" | "na
 /** Miniatura (imagens) ou ícone grande pelo tipo. */
 export function FileThumb({ ws, file, className }: { ws: string; file: FileDTO; className?: string }) {
   const kind = fileKind(file.mime, file.name);
-  if (kind === "image") {
+  // Imagem guardada num computador desligado não carrega: cai no ícone em vez de mostrar imagem quebrada.
+  const [broken, setBroken] = useState(false);
+  if (kind === "image" && !broken) {
     return (
       <div className={cn("overflow-hidden bg-surface-2", className)}>
-        <img src={api.fileUrl(ws, file.id)} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+        <img src={api.fileUrl(ws, file.id)} alt="" loading="lazy" decoding="async" className="size-full object-cover" onError={() => setBroken(true)} />
       </div>
     );
   }
@@ -90,5 +92,15 @@ export function FileOrigin({ ws, file, fallback = null }: { ws: string; file: Fi
     <Link to={paths.channel(ws, channel.id)} className="truncate text-primary-text hover:underline" onClick={(e) => e.stopPropagation()}>
       {label}
     </Link>
+  );
+}
+
+/** Aviso curto de onde está o conteúdo, quando isso muda o que a pessoa pode fazer. */
+export function FileQueued({ file }: { file: FileDTO }) {
+  if (file.location !== "queued") return null;
+  return (
+    <span className="inline-flex items-center rounded-sm bg-surface-2 px-1.5 py-0.5 text-[11px] font-medium text-muted" title="Enviado. Vai para o computador que guarda o Drive quando ele estiver ligado.">
+      na fila
+    </span>
   );
 }

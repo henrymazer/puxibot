@@ -25,7 +25,9 @@
       "migrations_dir": "migrations"
     }
   ],
-  "r2_buckets": [{ "binding": "FILES", "bucket_name": "puxibot-files" }],
+  // Sem R2: o Drive fica no computador do dono do time e os anexos pequenos, no D1.
+  // Instalações antigas mantêm o bucket no wrangler.production.jsonc até a migração terminar
+  // (veja docs/deploy-cloudflare.md).
   "durable_objects": {
     "bindings": [{ "name": "WORKSPACE_HUB", "class_name": "WorkspaceHub" }]
   },

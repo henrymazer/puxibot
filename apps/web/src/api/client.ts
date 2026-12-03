@@ -12,6 +12,7 @@ import type {
   BootstrapDTO,
   ChannelDTO,
   ConnectorDTO,
+  DriveStatusDTO,
   FileDTO,
   InviteCreatedDTO,
   JobDTO,
@@ -591,6 +592,10 @@ export class ApiClient {
   }
   async deleteFile(ws: string, id: string): Promise<void> {
     await this.request("DELETE", this.w(ws, `/files/${id}`));
+  }
+  /** Qual computador guarda o Drive, se está ligado e quantos arquivos esperam por ele. */
+  async driveStatus(ws: string): Promise<DriveStatusDTO> {
+    return this.request<DriveStatusDTO>("GET", this.w(ws, "/drive/status"));
   }
 
   // ---------- Rotinas ----------

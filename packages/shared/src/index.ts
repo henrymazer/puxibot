@@ -503,6 +503,39 @@ export interface FileDTO {
   inDrive: boolean;
   createdAt: number;
   onBehalfOfUserId?: string | null;
+  /**
+   * Onde está o conteúdo: `hub` (anexo pequeno, no banco do hub), `computer` (pasta do Drive no
+   * computador do dono do time), `queued` (enviado, esperando esse computador buscar) ou
+   * `legacy` (R2 de uma instalação antiga).
+   */
+  location?: FileLocation;
+}
+
+export type FileLocation = "hub" | "computer" | "queued" | "legacy";
+
+/** Situação do Drive do workspace (`GET /drive/status`). */
+export interface DriveStatusDTO {
+  /** Computador que guarda o Drive; `null` enquanto nenhum runner do dono do time assumiu. */
+  host: { runnerId: string; name: string; online: boolean } | null;
+  /** Arquivos enviados que ainda esperam o computador buscar. */
+  queued: number;
+  /** Conteúdo guardado no banco do hub (anexos, fila e cópias temporárias) e o limite. */
+  hubBytes: number;
+  hubQuotaBytes: number;
+  /** Maior anexo de conversa que fica no hub; acima disso vai para o computador do Drive. */
+  attachmentHubMaxBytes: number;
+}
+
+/** Trabalho pendente do computador do Drive (`GET /drive/host/work`). */
+export interface DriveWorkDTO {
+  /** Buscar o conteúdo no hub e guardar na pasta. */
+  store: { id: string; name: string; folder: string | null; size: number; attachment: boolean }[];
+  /** Mandar ao hub uma cópia temporária (alguém quer abrir o arquivo). */
+  fetch: { id: string; key: string }[];
+  /** Renomear ou mover no disco para acompanhar o nome e a pasta. */
+  relocate: { id: string; key: string; name: string; folder: string | null; attachment: boolean }[];
+  /** Apagar do disco. */
+  delete: { id: string; key: string }[];
 }
 
 export interface NotificationDTO {
@@ -736,6 +769,8 @@ export type RunnerToHub =
       isolation: IsolationMode;
       /** Quantos jobs aceita ao mesmo tempo. */
       capacity: number;
+      /** Este runner pode guardar o Drive do time (só vale se for do dono do workspace). */
+      drive?: boolean;
     }
   | { type: "ping" }
   | { type: "job.accepted"; jobId: string; cli: Cli; model: string | null }
@@ -785,6 +820,8 @@ export type HubToRunner =
   | { type: "job.cancel"; jobId: string }
   /** Texto para o runner entregar à dona pelo WhatsApp ligado por QR code. */
   | { type: "chat.send"; provider: "whatsapp"; text: string }
+  /** Há trabalho do Drive para este computador: consulte `GET /drive/host/work`. */
+  | { type: "drive.sync" }
   | { type: "error"; code: string; message: string };
 
 // ---------- Validação de entradas mais usadas ----------

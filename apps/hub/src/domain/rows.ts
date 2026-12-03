@@ -551,7 +551,8 @@ export interface WikiRevisionRow {
 export interface FileRow {
   id: string;
   workspace_id: string;
-  r2_key: string;
+  /** `runner`: caminho relativo na pasta do Drive; `r2`: chave do objeto; `db`: vazio. */
+  storage_key: string;
   name: string;
   mime: string;
   size: number;
@@ -562,6 +563,10 @@ export interface FileRow {
   in_drive: number;
   created_at: number;
   on_behalf_of_user_id: string | null;
+  storage: "r2" | "db" | "runner";
+  sync: "store" | "relocate" | null;
+  cached_at: number | null;
+  fetch_at: number | null;
 }
 
 export interface MemoryRow {
@@ -690,6 +695,7 @@ export function toFileDTO(r: FileRow): FileDTO {
     inDrive: bool(r.in_drive),
     createdAt: r.created_at,
     onBehalfOfUserId: r.on_behalf_of_user_id ?? null,
+    location: r.storage === "r2" ? "legacy" : r.storage === "runner" ? "computer" : r.sync === "store" ? "queued" : "hub",
   };
 }
 

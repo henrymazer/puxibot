@@ -21,7 +21,7 @@ Cada time instala duas peças:
             v
   +----------------------------+
   |  HUB (Cloudflare Worker)   |   conta Cloudflare do time
-  |  interface, dados (D1/R2), |
+  |  interface, dados (D1),    |
   |  permissões, fila, tempo   |
   |  real (Durable Objects)    |
   +----------------------------+

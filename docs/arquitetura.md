@@ -77,7 +77,7 @@ Navegador          Hub (Worker)            WorkspaceHub (DO)        Runner      
 6. **Ferramentas**: a CLI inicia o `puxibot mcp` (servidor MCP por stdio). Cada ferramenta (`src/mcp/tools.ts`) chama `/api/tool/*` no hub com o token de job (`tbj_...`, assinado com `JOB_TOKEN_SECRET`), que vale só enquanto o job roda. O hub confere as permissões do agente em cada chamada (`src/routes/tool.ts`).
 7. **Resposta**: o runner repassa o texto em streaming (`job.stream`) e, no fim, `job.done` com tokens e texto. O DO grava, cria a mensagem do agente na conversa e distribui os eventos aos navegadores (`ClientEvent`).
 
-Dados: o D1 guarda tudo o que é relacional, inclusive mensagens e jobs; o R2 guarda os arquivos. O Durable Object coordena (conexões WebSocket hibernáveis, entrega dos jobs, prazos, alarme das rotinas) e guarda no próprio armazenamento só o id do workspace e o alarme.
+Dados: o D1 guarda tudo o que é relacional, inclusive mensagens e jobs; os arquivos do Drive ficam numa pasta do computador do dono do time, pelo runner, e os anexos pequenos de conversa ficam no próprio D1 (veja [deploy-cloudflare.md](deploy-cloudflare.md#onde-ficam-os-arquivos)). O Durable Object coordena (conexões WebSocket hibernáveis, entrega dos jobs, prazos, alarme das rotinas) e guarda no próprio armazenamento só o id do workspace e o alarme.
 
 ## Como adicionar uma rota no hub
 
@@ -115,7 +115,7 @@ Uma ferramenta tem duas metades:
 
 ## Testes
 
-- Hub: `@cloudflare/vitest-plugin`, com D1, R2 e Durable Objects simulados e as migrações aplicadas antes (`apps/hub/test/apply-migrations.ts`).
+- Hub: `@cloudflare/vitest-plugin`, com D1 e Durable Objects simulados (e um R2 só para os testes de instalações antigas) e as migrações aplicadas antes (`apps/hub/test/apply-migrations.ts`).
 - Interface: vitest em ambiente Node (`apps/web/src/**/*.test.ts`). O teste `src/pwa/csp.test.ts` e o build conferem que nenhuma página tem script inline fora da CSP de `public/_headers`.
 - Runner: vitest; os testes com bubblewrap rodam só se ele existir, e os com CLI real só com `PUXIBOT_LIVE=1`.
 

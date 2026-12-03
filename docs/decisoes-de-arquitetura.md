@@ -41,7 +41,7 @@ Decisões tomadas:
 | Fila de trabalho dos agentes | Durable Objects | Um DO por workspace entrega cada trabalho a um único runner e controla o prazo de execução. |
 | Dados relacionais | D1 | Usuários, membros, papéis, canais, agentes, tarefas, permissões, orçamentos, wiki. |
 | Histórico de mensagens | SQLite do Durable Object | Cada canal guarda as próprias mensagens. |
-| Arquivos do drive | R2 | Objetos; metadados no D1. |
+| Arquivos do drive | Pasta no computador do dono do time (runner); metadados no D1 | Sem R2: nada para ativar nem pagar na Cloudflare. O Drive fica indisponível com esse computador desligado. Anexos de conversa de até 5 MB ficam no D1. |
 | Busca | D1 (busca textual) | Mensagens, wiki e tarefas. Vectorize entra depois, se a busca semântica fizer falta. |
 | Rotinas agendadas | Alarmes do Durable Object | O hub dispara no horário e enfileira o trabalho para o runner certo. |
 | Roteador de mensagens | Workers AI | Modelo pequeno decide qual agente responde. Entra depois da menção explícita. |

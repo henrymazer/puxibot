@@ -15,7 +15,7 @@ Se você usa uma CLI de IA, ela pode seguir este guia por você: veja os roteiro
 
 Quem publica o hub (uma pessoa):
 
-- conta na Cloudflare, com o R2 ativado no painel (veja [deploy-cloudflare.md](deploy-cloudflare.md#antes-de-começar));
+- conta na Cloudflare (o cadastro gratuito basta: não há nada para ativar nem cartão para informar);
 - Node.js 22 ou mais novo e o git.
 
 Cada pessoa que vai rodar um runner:

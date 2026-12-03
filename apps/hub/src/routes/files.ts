@@ -34,7 +34,7 @@ fileRoutes.get("/files/:id", async (c) => {
 fileRoutes.get("/files/:id/content", async (c) => {
   const file = await requireVisibleFile(c.env.DB, c.get("wsId"), actor(c), c.req.param("id"));
   const inline = c.req.query("inline") === "1" || c.req.query("inline") === "true";
-  return fileContentResponse(c.env, file, inline);
+  return fileContentResponse(c.get("hub"), file, inline);
 });
 
 const patchSchema = z.object({

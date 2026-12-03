@@ -683,7 +683,7 @@ toolRoutes.get("/files/:id/content", async (c) => {
   const t = await tctx(c);
   requirePerm(t, "drive", "read");
   const file = await requireVisibleFile(t.db, t.wsId, t.actor, c.req.param("id"));
-  return fileContentResponse(c.env, file, false);
+  return fileContentResponse(c.get("hub"), file, false);
 });
 
 toolRoutes.post("/files", async (c) => {

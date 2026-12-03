@@ -30,10 +30,7 @@ npm install
 
 ## 3. Conta Cloudflare
 
-**PARE** e confirme com a pessoa:
-
-- ela tem uma conta na Cloudflare (o cadastro é gratuito, em https://dash.cloudflare.com/sign-up);
-- o R2 está ativado na conta (painel da Cloudflare, menu **R2**; a ativação passa por um checkout mesmo na cota gratuita).
+**PARE** e confirme com a pessoa que ela tem uma conta na Cloudflare (o cadastro é gratuito, em https://dash.cloudflare.com/sign-up). Não há nada para ativar no painel.
 
 Depois faça o login do Wrangler. O comando abre uma página de autorização no navegador e espera a pessoa aprovar:
 
@@ -58,7 +55,7 @@ npx wrangler whoami
 2. **PARE**. Mostre à pessoa:
 
    - o nome e o id da conta Cloudflare que o plano indicou (linha "Conta:"). Se o `whoami` listou mais de uma conta, pergunte qual;
-   - o que será criado: um Worker, um banco D1, um bucket R2 e dois segredos gerados na hora;
+   - o que será criado: um Worker, um banco D1 e dois segredos gerados na hora;
    - que o roteador de mensagens usa o Workers AI da conta, que tem uma cota gratuita diária (detalhes em "Custos e limites" de `docs/deploy-cloudflare.md`). Para publicar sem ele, acrescente `--no-ai` aos comandos de deploy.
 
    Pergunte se é essa a conta e se pode publicar.

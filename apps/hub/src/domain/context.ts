@@ -24,7 +24,15 @@ export interface Realtime {
   disconnectRunner(runnerId: string): Promise<void>;
   /** Fecha as conexões de uma pessoa que saiu do workspace. */
   disconnectUser(userId: string): Promise<void>;
+  /** Avisa o computador do Drive que há trabalho (`drive.sync`). */
+  drivePoke(runnerId: string): Promise<void>;
+  /** Espera o computador do Drive mandar a cópia de um arquivo (até `timeoutMs`). */
+  driveWait(fileId: string, timeoutMs: number): Promise<DriveOutcome>;
+  /** Encerra as esperas de um arquivo. */
+  driveSettle(fileId: string, outcome: DriveOutcome): Promise<void>;
 }
+
+export type DriveOutcome = "ready" | "missing" | "timeout";
 
 /** Contexto de domínio: tudo que as funções de `src/domain` precisam. */
 export interface HubCtx {
@@ -55,6 +63,13 @@ export function workerRealtime(env: AppEnv, wsId: string): Realtime {
     },
     disconnectUser: async (userId) => {
       await stub().disconnectUser(wsId, userId);
+    },
+    drivePoke: async (runnerId) => {
+      await stub().drivePoke(wsId, runnerId);
+    },
+    driveWait: async (fileId, timeoutMs) => stub().driveWait(wsId, fileId, timeoutMs),
+    driveSettle: async (fileId, outcome) => {
+      await stub().driveSettle(wsId, fileId, outcome);
     },
   };
 }

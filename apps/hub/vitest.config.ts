@@ -18,6 +18,8 @@ export default defineConfig(async () => {
       cloudflareTest({
         wrangler: { configPath: "./wrangler.jsonc" },
         miniflare: {
+          // O wrangler.jsonc não tem mais R2; o bucket aqui serve aos testes de instalações antigas.
+          r2Buckets: ["FILES"],
           bindings: {
             TEST_MIGRATIONS: migrations,
             JOB_TOKEN_SECRET: "test-job-token-secret",

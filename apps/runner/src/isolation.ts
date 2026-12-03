@@ -276,7 +276,9 @@ export function folderAccess(cfg: RunnerConfig, workdir: string): FolderAccess {
   const open = [...writable, ...readOnly];
   const tbHome = realOrResolved(puxibotHome());
   // A pasta de trabalho fica dentro da pasta do runner: nega o resto dela, não ela inteira.
-  const runnerPrivate = ["token", "config.json", "sessions.json", "runner.pid", "cli-state", "run", "whatsapp"].map((n) => path.join(tbHome, n));
+  // A pasta do Drive do time fica fora do alcance dos agentes: eles usam o Drive pelas ferramentas do hub.
+  const runnerPrivate = ["token", "config.json", "sessions.json", "runner.pid", "cli-state", "run", "whatsapp", "drive"].map((n) => path.join(tbHome, n));
+  if (cfg.drive?.path) runnerPrivate.push(expandHome(cfg.drive.path));
   const secrets = uniq([...defaultHiddenPaths().filter((p) => path.isAbsolute(p)), ...(cfg.sandbox?.hidePaths ?? []).map(expandHome), ...runnerPrivate].map(realOrResolved));
   const denied = secrets.filter((s) => exists(s) && !withinFolded(work, s) && open.some((d) => withinFolded(s, d)));
   // `workspaces` contém a pasta de trabalho deste agente: nega as dos outros agentes, uma a uma.
@@ -411,7 +413,7 @@ function tooBroad(p: string, secrets: string[]): boolean {
 export function sandboxPlan(req: IsolationRequest, cfg: RunnerConfig, mountinfo?: string): SandboxPlan {
   const home = realOrResolved(os.homedir());
   const tbHome = realOrResolved(puxibotHome());
-  const secrets = uniq([...defaultHiddenPaths(), ...(cfg.sandbox?.hidePaths ?? []).map(expandHome), tbHome].map(realOrResolved));
+  const secrets = uniq([...defaultHiddenPaths(), ...(cfg.sandbox?.hidePaths ?? []).map(expandHome), tbHome, ...(cfg.drive?.path ? [expandHome(cfg.drive.path)] : [])].map(realOrResolved));
 
   const hiddenRoots = uniq([home, "/home", "/root", "/mnt", "/media", "/run/media", tbHome, ...externalMounts(mountinfo)]);
   if (process.platform === "darwin") hiddenRoots.push("/Users", "/Volumes");

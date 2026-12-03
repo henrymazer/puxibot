@@ -144,7 +144,7 @@ export type RunnerSocket = TestSocket<HubToRunner, RunnerToHub>;
 export async function connectRunner(
   token: string,
   wsId: string,
-  opts: { capacity?: number; runnerId?: string | null; clis?: ("claude" | "codex" | "gemini")[] } = {},
+  opts: { capacity?: number; runnerId?: string | null; clis?: ("claude" | "codex" | "gemini")[]; drive?: boolean } = {},
 ): Promise<{ sock: RunnerSocket; runnerId: string }> {
   const res = await call(`/api/workspaces/${wsId}/runner`, {
     headers: { Upgrade: "websocket", Authorization: `Bearer ${token}` },
@@ -160,6 +160,7 @@ export async function connectRunner(
     clis: (opts.clis ?? ["claude"]).map((cli) => ({ cli, version: "1.0.0", loggedIn: true })),
     isolation: "sandbox",
     capacity: opts.capacity ?? 2,
+    ...(opts.drive ? { drive: true } : {}),
   });
   const welcome = await sock.waitFor<Extract<HubToRunner, { type: "welcome" }>>((m) => m.type === "welcome");
   return { sock, runnerId: welcome.runnerId };

@@ -9,8 +9,7 @@ Situação deste guia: o script `npm run deploy` foi executado uma vez contra um
 | Recurso | Para quê | Nome padrão |
 |---|---|---|
 | Worker (com static assets) | API em `/api/*` e a interface web (o resto dos caminhos) | `puxibot-hub` |
-| D1 (banco SQLite gerenciado) | Contas, workspaces, canais, agentes, tarefas, wiki, permissões | `puxibot` (binding `DB`) |
-| R2 (armazenamento de arquivos) | Arquivos do drive e anexos | `puxibot-files` (binding `FILES`) |
+| D1 (banco SQLite gerenciado) | Contas, workspaces, canais, agentes, tarefas, wiki, permissões; anexos pequenos de conversa e a fila de espera do Drive | `puxibot` (binding `DB`) |
 | Durable Objects, classe SQLite | Um objeto por workspace: tempo real (WebSockets), fila de trabalho, rotinas | classe `WorkspaceHub` (binding `WORKSPACE_HUB`) |
 | Cron Trigger | Rede de segurança das rotinas, a cada 30 minutos | `*/30 * * * *` |
 | Workers AI (opcional) | Roteador: escolhe qual agente responde num canal sem menção | binding `AI` |
@@ -20,9 +19,8 @@ Os nomes vêm de `apps/hub/wrangler.jsonc`. Se você mudar algum, mude ali antes
 ## Antes de começar
 
 1. Uma conta Cloudflare (o cadastro é gratuito).
-2. O R2 ativado na conta. A documentação do R2 diz que é preciso "uma conta Cloudflare com assinatura do R2" e concluir o checkout no painel, mesmo para usar só a cota gratuita ([Get started do R2](https://developers.cloudflare.com/r2/get-started/)). No painel, abra **R2** e siga a ativação. A página não diz se é exigido cartão de crédito; confira no painel.
-3. Node.js 22 ou mais novo e o repositório clonado com `npm install` feito.
-4. Login do Wrangler (a CLI da Cloudflare, já instalada pelo `npm install`):
+2. Node.js 22 ou mais novo e o repositório clonado com `npm install` feito.
+3. Login do Wrangler (a CLI da Cloudflare, já instalada pelo `npm install`):
 
 ```bash
 npx wrangler login
@@ -44,7 +42,7 @@ Na raiz do repositório:
 npm run deploy -- --dry-run
 ```
 
-O `--dry-run` mostra o que seria feito e confere se o pacote do Worker é gerado, sem criar nem publicar nada (funciona até sem login). Com login, ele só consulta a conta: lista os bancos D1, confere se o bucket R2 existe e lista os nomes dos segredos do Worker. Depois:
+O `--dry-run` mostra o que seria feito e confere se o pacote do Worker é gerado, sem criar nem publicar nada (funciona até sem login). Com login, ele só consulta a conta: lista os bancos D1 e os nomes dos segredos do Worker. Depois:
 
 ```bash
 npm run deploy
@@ -53,7 +51,7 @@ npm run deploy
 O script (`scripts/deploy-hub.mjs`):
 
 1. confere o login (`wrangler whoami`) e escolhe a conta;
-2. procura o banco D1 e o bucket R2 pelo nome e cria os que não existirem;
+2. procura o banco D1 pelo nome e cria se não existir;
 3. confere quais segredos obrigatórios o Worker já tem;
 4. mostra o plano e pede confirmação;
 5. grava `apps/hub/wrangler.production.jsonc` (veja abaixo);
@@ -120,13 +118,7 @@ npx wrangler d1 create puxibot
 
 Anote o `database_id` que aparece (ou consulte depois com `npx wrangler d1 list`).
 
-### 2. Bucket R2
-
-```bash
-npx wrangler r2 bucket create puxibot-files
-```
-
-### 3. Configuração de produção
+### 2. Configuração de produção
 
 Copie o arquivo versionado:
 
@@ -150,7 +142,7 @@ No `wrangler.production.jsonc`, acrescente o `database_id` no banco e o binding 
 
 Se você não preencher o `database_id`, o `wrangler deploy` cria um banco novo sozinho (provisionamento automático) e grava o id de volta no arquivo ([configuração do Wrangler](https://developers.cloudflare.com/workers/wrangler/configuration/#automatic-provisioning)). Isso cria um banco com nome diferente do que as migrações esperam; prefira preencher.
 
-### 4. Migrações no banco remoto
+### 3. Migrações no banco remoto
 
 ```bash
 npx wrangler d1 migrations apply puxibot --remote -c wrangler.production.jsonc
@@ -158,7 +150,7 @@ npx wrangler d1 migrations apply puxibot --remote -c wrangler.production.jsonc
 
 O Wrangler registra as migrações aplicadas numa tabela do banco (`d1_migrations`) e aplica só as pendentes. Ele pede confirmação e faz um backup antes; em terminal não interativo a confirmação é pulada.
 
-### 5. Segredos obrigatórios
+### 4. Segredos obrigatórios
 
 | Segredo | Para quê | Formato |
 |---|---|---|
@@ -172,7 +164,7 @@ umask 077
 printf '{"JOB_TOKEN_SECRET":"%s","SECRETS_KEY":"%s"}' "$(openssl rand -hex 32)" "$(openssl rand -base64 32)" > /tmp/puxibot-secrets.json
 ```
 
-### 6. Deploy
+### 5. Deploy
 
 ```bash
 npx wrangler deploy -c wrangler.production.jsonc --secrets-file /tmp/puxibot-secrets.json
@@ -315,6 +307,29 @@ O hub tem login próprio (e-mail e senha). Só a primeira conta é criada sem co
 - O guia de aplicações públicas do Access cobre nomes em domínios da sua conta ([self-hosted public app](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)); por isso, use um domínio próprio. Proteger o endereço `workers.dev` não foi conferido.
 - **Cuidado com o runner**: ele fala com o hub por HTTP e WebSocket, sem navegador, e não sabe passar pelo login do Access. Proteger o hub inteiro desconecta os runners. Uma opção é proteger tudo menos os caminhos que o runner usa (`/api/runner/*`, `/api/workspaces/*/runner`, `/api/workspaces/*/runners/*`, `/api/tool/*` e `/api/me`), que já exigem token, e deixar o pareamento ser aprovado pela interface protegida. Essa combinação não foi testada.
 
+## Onde ficam os arquivos
+
+O hub não usa R2. O conteúdo dos arquivos fica em dois lugares:
+
+- **Drive**: numa pasta do computador do dono do time, pelo runner (veja [runner.md](runner.md#drive-do-time-neste-computador)). Na Cloudflare ficam só o nome, a pasta, o tamanho e quem pode ver.
+- **Anexos de conversa de até 5 MB**: no D1, em pedaços de 1,5 MB. Assim uma imagem colada numa conversa continua aparecendo com o computador do Drive desligado. Anexos maiores vão para o computador do Drive.
+
+O D1 também guarda, por pouco tempo, dois tipos de cópia: a **fila de espera** (arquivo enviado enquanto o computador do Drive não o buscou) e a **cópia temporária** de um arquivo que alguém abriu (apagada depois de 6 horas ou quando falta espaço). Somando anexos, fila e cópias, cada workspace pode ter até 200 MB de conteúdo no banco; para mudar, defina a variável `HUB_FILES_MAX_MB`. O banco do plano gratuito tem 500 MB no total.
+
+Com a fila cheia, o envio de arquivos ao Drive é recusado até o computador do Drive ligar e esvaziá-la.
+
+Não medido em produção: o tempo de CPU de enviar e abrir arquivos grandes no plano gratuito (10 ms por requisição). Um arquivo de 25 MB são 17 leituras ou gravações no banco, dentro do limite de 50 consultas por requisição.
+
+### Quem já usava o R2
+
+Se o seu `wrangler.production.jsonc` tem um bucket, o `npm run deploy` o mantém ligado e não cria nenhum outro. Depois da migração `0007_drive_local.sql`:
+
+- os arquivos antigos continuam abrindo direto do R2;
+- a cada 30 minutos, o hub copia até 20 MB deles para o desenho novo (os do Drive entram na fila e vão para o computador do dono; os anexos pequenos vão para o banco);
+- nada é apagado do bucket. Quando `SELECT COUNT(*) FROM files WHERE storage = 'r2'` der zero, tire `r2_buckets` do `wrangler.production.jsonc`, publique de novo e apague o bucket pelo painel quando quiser.
+
+Faça o backup do banco antes de atualizar (seção abaixo). Para a fila andar, um runner do dono do time precisa estar ligado.
+
 ## Atualizar para uma versão nova
 
 ```bash
@@ -361,12 +376,11 @@ O hub não executa IA, então o consumo é de requisições, banco e arquivos. T
 |---|---|---|---|
 | Workers: requisições | 100.000 por dia | Cada chamada a `/api/*`. Arquivos da interface (static assets) são gratuitos e ilimitados | [limites](https://developers.cloudflare.com/workers/platform/limits/), [static assets](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) |
 | Workers: CPU | 10 ms por requisição | Ver "Pontos de atenção" | [limites](https://developers.cloudflare.com/workers/platform/limits/) |
-| Workers: subrequisições | 50 por requisição | Consultas ao D1, chamadas ao R2, envios de push | [limites](https://developers.cloudflare.com/workers/platform/limits/) |
+| Workers: subrequisições | 50 por requisição | Consultas ao D1 (inclusive os pedaços de arquivo), envios de push | [limites](https://developers.cloudflare.com/workers/platform/limits/) |
 | Cron Triggers | 5 por conta | O hub usa 1 | [limites](https://developers.cloudflare.com/workers/platform/limits/) |
 | Durable Objects | 100.000 requisições por dia, 13.000 GB-s por dia, 5 milhões de linhas lidas e 100.000 escritas por dia, 5 GB no total | Tempo real e entrega dos jobs. Mensagens WebSocket recebidas contam 1 requisição a cada 20; com hibernação, objeto ocioso não conta duração | [preços do DO](https://developers.cloudflare.com/durable-objects/platform/pricing/) |
 | Durable Objects: armazenamento | Só a classe SQLite (a que o hub usa), 1 GB por objeto, 5 GB por conta | Quase nada: o hub guarda no objeto só o id do workspace e o alarme; mensagens e jobs ficam no D1 | [limites do DO](https://developers.cloudflare.com/durable-objects/platform/limits/) |
 | D1 | 5 milhões de linhas lidas e 100.000 escritas por dia, 5 GB no total, 500 MB por banco, 50 consultas por requisição | Quase toda rota | [preços do D1](https://developers.cloudflare.com/d1/platform/pricing/), [limites do D1](https://developers.cloudflare.com/d1/platform/limits/) |
-| R2 | 10 GB-mês, 1 milhão de operações classe A e 10 milhões classe B por mês, sem custo de saída | Drive e anexos (até 25 MB por arquivo, limite do hub) | [preços do R2](https://developers.cloudflare.com/r2/pricing/) |
 | Workers AI | 10.000 neurons por dia | Só o roteador. O modelo custa 25.608 neurons por milhão de tokens de entrada e 75.147 por milhão de saída | [preços do Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/) |
 
 Quando um limite diário do plano gratuito estoura, as operações daquele tipo passam a falhar com erro até 00:00 UTC (D1, Durable Objects e Workers AI dizem isso explicitamente nas páginas acima). Pela página de static assets, no plano gratuito as requisições que passam pelo Worker (no hub, `/api/*`) recebem erro 429 depois do limite diário, enquanto os arquivos da interface continuam sendo servidos.
@@ -393,10 +407,4 @@ npx wrangler delete -c wrangler.production.jsonc
 
 ```bash
 npx wrangler d1 delete puxibot
-```
-
-Para o bucket (se o comando recusar porque o bucket tem arquivos, esvazie-o pelo painel do R2 antes):
-
-```bash
-npx wrangler r2 bucket delete puxibot-files
 ```

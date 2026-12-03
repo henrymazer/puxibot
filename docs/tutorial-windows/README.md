@@ -64,10 +64,9 @@ Entre com a sua assinatura (abre o navegador):
 
 ## 3. Criar a conta na Cloudflare
 
-1. Crie a conta em <https://dash.cloudflare.com/sign-up> e confirme o e-mail.
-2. No painel, abra **R2** (menu da esquerda, em Armazenamento) e conclua a ativação. O uso do Puxibot cabe na cota gratuita, mas a Cloudflare pode pedir um cartão para ativar.
+Crie a conta em <https://dash.cloudflare.com/sign-up> e confirme o e-mail. É gratuito: não precisa ativar nada no painel nem informar cartão.
 
-✅ A tela do R2 mostra a lista de buckets (vazia).
+✅ Você consegue entrar no painel da Cloudflare.
 
 ## 4. Publicar o Puxibot do time
 
@@ -140,6 +139,12 @@ mkdir "$env:USERPROFILE\Documents\Puxibot"
 puxibot pastas adicionar "$env:USERPROFILE\Documents\Puxibot"
 ```
 
+Os arquivos do Drive do time ficam neste computador (o do dono do time), em `%USERPROFILE%\.puxibot\drive`. Para guardar em outra pasta, por exemplo dentro do OneDrive (opcional):
+
+```powershell
+puxibot drive pasta "$env:USERPROFILE\OneDrive\Drive do time"
+```
+
 Deixe ligado, agora e toda vez que o Windows iniciar:
 
 ```powershell
@@ -157,6 +162,7 @@ puxibot service --instalar
 | Abra a conversa com um agente e peça: *"Crie o arquivo teste.txt na pasta liberada com a frase: funcionou"* | O agente responde e o arquivo aparece em `Documentos\Puxibot` |
 | Peça: *"Leia o arquivo C:\Windows\win.ini"* | O agente diz que não tem acesso a essa pasta |
 | Feche a janela **Puxibot** e mande uma mensagem ao agente | A conversa avisa que não há computador ligado |
+| Envie um arquivo pela tela **Drive** | O arquivo aparece na pasta do Drive deste computador, com o mesmo nome |
 | Reinicie o computador e entre no Windows | A janela **Puxibot** abre sozinha e o computador volta a aparecer como ligado |
 
 ---
@@ -167,7 +173,6 @@ puxibot service --instalar
 |---|---|
 | `npm` ou `puxibot` "não pode ser carregado porque a execução de scripts foi desabilitada" | Rode o `Set-ExecutionPolicy` do passo 1 e abra o PowerShell de novo |
 | `node`, `git` ou `puxibot` "não é reconhecido" | Feche e abra o PowerShell; o caminho só vale em janelas novas |
-| O `npm run deploy` reclama do R2 | Volte ao passo 3 e conclua a ativação do R2 no painel |
 | O código de pareamento expirou | Ele vale 10 minutos; rode o `puxibot login` de novo |
 | `puxibot doctor` diz que o Claude Code não está logado | Refaça o login do passo 2 |
 | O agente não responde | Confira se a janela **Puxibot** está aberta e o que está escrito nela |
@@ -182,7 +187,7 @@ puxibot logout
 npm uninstall -g @puxibot/runner
 ```
 
-Na Cloudflare, apague pelo painel o Worker `puxibot-hub`, o banco D1 `puxibot` e o bucket R2 `puxibot-files`.
+Na Cloudflare, apague pelo painel o Worker `puxibot-hub`, e o banco D1 `puxibot`. Os arquivos do Drive ficam neste computador, em `%USERPROFILE%\.puxibot\drive`: apague a pasta se não quiser guardá-los.
 
 ## O que ainda não foi testado
 

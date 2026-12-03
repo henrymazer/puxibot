@@ -2,7 +2,11 @@
  * Ambiente do Worker. `Env` vem de `wrangler types` (worker-configuration.d.ts);
  * aqui só acrescentamos o que é opcional e por isso não está no wrangler.jsonc.
  */
-export type AppEnv = Env & {
+export type AppEnv = Omit<Env, "FILES"> & {
+  /** R2 de instalações antigas. As novas não têm: o Drive fica no computador do dono do time. */
+  FILES?: R2Bucket;
+  /** Limite, em MB, do conteúdo de arquivos de cada workspace no banco do hub (padrão 200). */
+  HUB_FILES_MAX_MB?: string;
   /** Workers AI, só em produção (roteador de mensagens). */
   AI?: Ai;
   VAPID_PUBLIC_KEY?: string;

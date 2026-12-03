@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Publica o hub do Puxibot na conta Cloudflare do time. Pode rodar quantas vezes quiser:
-// o que já existe (banco D1, bucket R2, segredos) é reaproveitado, nunca recriado.
+// o que já existe (banco D1, segredos) é reaproveitado, nunca recriado.
 //
 //   npm run deploy                         # pergunta antes de criar recursos
 //   npm run deploy -- --dry-run            # só mostra o que faria (não precisa de login)
@@ -32,7 +32,7 @@ const localWrangler = join(root, "node_modules", ".bin", process.platform === "w
 // ---------- Opções ----------
 const HELP = `Uso: node scripts/deploy-hub.mjs [opções]
 
-Publica o hub na sua conta Cloudflare: cria o banco D1 e o bucket R2 se não existirem,
+Publica o hub na sua conta Cloudflare: cria o banco D1 se não existir,
 gera os segredos obrigatórios que faltarem, compila a interface, aplica as migrações
 e faz o deploy.
 
@@ -154,7 +154,7 @@ function writeProdConfig(file, cfg) {
   const header = [
     "// Gerado por scripts/deploy-hub.mjs a partir de wrangler.jsonc. NÃO versionar (está no .gitignore).",
     "// Contém os ids do banco D1 e da conta Cloudflare deste time. Para mudar algo, edite wrangler.jsonc",
-    "// e rode `npm run deploy` de novo. Daqui são preservados: nomes do Worker, do banco e do bucket, account_id, database_id, PUBLIC_URL,",
+    "// e rode `npm run deploy` de novo. Daqui são preservados: nomes do Worker e do banco, o bucket R2 de instalações antigas, account_id, database_id, PUBLIC_URL,",
     "// routes e workers_dev (domínio próprio). O resto é regenerado a cada deploy.",
   ].join("\n");
   writeFileSync(file, `${header}\n${JSON.stringify(cfg, null, 2)}\n`);
@@ -212,16 +212,20 @@ async function main() {
   // do wrangler.jsonc mudem numa versão nova (senão o deploy criaria um Worker, um banco e um bucket novos).
   if (previous?.name) base.name = previous.name;
   if (previous?.d1_databases?.[0]?.database_name && base.d1_databases?.[0]) base.d1_databases[0].database_name = previous.d1_databases[0].database_name;
-  if (previous?.r2_buckets?.[0]?.bucket_name && base.r2_buckets?.[0]) base.r2_buckets[0].bucket_name = previous.r2_buckets[0].bucket_name;
+  // O hub não usa mais R2 (o Drive fica no computador do dono do time). Quem publicou antes disso
+  // mantém o bucket ligado, para os arquivos antigos continuarem abrindo enquanto migram.
+  const legacyBucket = previous?.r2_buckets?.[0]?.bucket_name ? previous.r2_buckets[0] : null;
+  if (legacyBucket) base.r2_buckets = [{ binding: "FILES", bucket_name: legacyBucket.bucket_name }];
+  else delete base.r2_buckets;
 
   const workerName = base.name;
   const db = base.d1_databases?.[0];
-  const bucket = base.r2_buckets?.[0];
   const requiredSecrets = base.secrets?.required ?? [];
-  if (!workerName || !db?.database_name || !bucket?.bucket_name) fail("wrangler.jsonc sem name, d1_databases ou r2_buckets.");
+  if (!workerName || !db?.database_name) fail("wrangler.jsonc sem name ou d1_databases.");
 
   say(opts.dryRun ? "Modo --dry-run: nada será criado nem publicado." : "Publicando o hub do Puxibot.");
-  say(`Worker: ${workerName} · banco D1: ${db.database_name} · bucket R2: ${bucket.bucket_name}`);
+  say(`Worker: ${workerName} · banco D1: ${db.database_name}`);
+  if (legacyBucket) say(`Bucket R2 "${legacyBucket.bucket_name}" (instalação antiga): continua ligado até os arquivos migrarem. Veja docs/deploy-cloudflare.md.`);
 
   // 1. Login
   const who = await wrangler(["whoami", "--json"], { capture: true });
@@ -267,14 +271,6 @@ async function main() {
   } else createDb = true;
   say(databaseId ? `Banco D1 "${db.database_name}" já existe (${databaseId}).` : `Banco D1 "${db.database_name}": será criado.`);
 
-  // 4. Bucket R2
-  let createBucket = true;
-  if (loggedIn) {
-    const info = await wrangler(["r2", "bucket", "info", bucket.bucket_name], { capture: true, env });
-    createBucket = info.code !== 0;
-  }
-  say(createBucket ? `Bucket R2 "${bucket.bucket_name}": será criado.` : `Bucket R2 "${bucket.bucket_name}" já existe.`);
-
   // 5. Segredos obrigatórios
   let missingSecrets = [...requiredSecrets];
   let workerExists = false;
@@ -301,7 +297,6 @@ async function main() {
 
   const plan = [
     ...(createDb ? [`criar o banco D1 "${db.database_name}"${opts.location ? ` (região ${opts.location})` : ""}`] : []),
-    ...(createBucket ? [`criar o bucket R2 "${bucket.bucket_name}"`] : []),
     `gravar ${relative(root, prodConfigPath)}`,
     "compilar a interface web (apps/web)",
     `aplicar as migrações pendentes no banco remoto "${db.database_name}"`,
@@ -358,19 +353,6 @@ async function main() {
     databaseId = found?.uuid ?? found?.id ?? (r.stdout.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/) ?? [])[0];
     if (!databaseId) fail("o banco foi criado, mas não consegui ler o id. Rode `npx wrangler d1 list` e tente o deploy de novo.");
     say(`Banco criado (${databaseId}).`);
-  }
-
-  if (createBucket) {
-    say(`Criando o bucket R2 "${bucket.bucket_name}"...`);
-    const r = await wrangler(["r2", "bucket", "create", bucket.bucket_name], { capture: true, env });
-    if (r.code !== 0) {
-      fail(
-        `não consegui criar o bucket R2:\n${lastLines(r.stderr || r.stdout)}\n\n` +
-          "Se a mensagem fala em assinatura ou em habilitar o R2: no painel da Cloudflare, abra R2 e conclua a ativação\n" +
-          "(é exigida mesmo para usar só a cota gratuita). Depois rode `npm run deploy` de novo.",
-      );
-    }
-    say("Bucket criado.");
   }
 
   writeProdConfig(prodConfigPath, buildProdConfig(base, { targetDir: hubDir, accountId, databaseId, ai, publicUrl, previous }));

@@ -5,6 +5,7 @@ import { RUNNER_PROTOCOL_VERSION, type IsolationMode } from "@puxibot/shared";
 import { detectClis } from "./adapters/index.js";
 import { ensureHome, loadConfig, loadToken, paths, updateConfig, type RunnerConfig } from "./config.js";
 import { HubConnection } from "./connection.js";
+import { driveEnabled, driveRoot, DriveSync } from "./drive.js";
 import { defaultIsolation, detectIsolation, isolationWarning } from "./isolation.js";
 import { JobManager } from "./jobs.js";
 import { createLogger, type Logger } from "./log.js";
@@ -70,6 +71,10 @@ export async function startRunner(opts: StartOptions = {}): Promise<RunningRunne
   // eslint-disable-next-line prefer-const
   let jobs: JobManager;
   let whatsapp: WhatsAppBridge | null = null;
+  // Só trabalha de fato se este for o computador do Drive (o hub decide; veja drive.ts).
+  const drive = driveEnabled(cfg)
+    ? new DriveSync({ hubUrl: cfg.hubUrl, workspaceId: cfg.workspaceId, token, root: driveRoot(cfg), logger: log })
+    : null;
   const connection = new HubConnection({
     hubUrl: cfg.hubUrl,
     workspaceId: cfg.workspaceId,
@@ -84,6 +89,7 @@ export async function startRunner(opts: StartOptions = {}): Promise<RunningRunne
       clis: clis.filter((c) => c.installed).map((c) => ({ cli: c.cli, version: c.version, loggedIn: c.loggedIn })),
       isolation,
       capacity,
+      drive: drive != null,
     }),
     onWelcome: (msg) => {
       if (msg.runnerId !== runnerId) {
@@ -91,11 +97,13 @@ export async function startRunner(opts: StartOptions = {}): Promise<RunningRunne
         updateConfig({ runnerId });
       }
       jobs.resendHeartbeats();
+      void drive?.kick();
     },
     onMessage: (msg) => {
       if (msg.type === "job.assign") jobs.handleAssign(msg.assignment);
       else if (msg.type === "job.cancel") jobs.handleCancel(msg.jobId);
       else if (msg.type === "chat.send") whatsapp?.deliver(msg);
+      else if (msg.type === "drive.sync") void drive?.kick();
     },
     onFatal: () => {
       void stop("token recusado").then(() => {

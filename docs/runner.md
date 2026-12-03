@@ -185,6 +185,7 @@ Um conector (servidor MCP cadastrado em **Configurações › Conectores**) só 
 | `puxibot logout` | Remove este runner do hub e apaga o token local. |
 | `puxibot doctor` | Verifica CLIs, logins e isolamento. `--json` para saída em JSON. |
 | `puxibot whatsapp conectar --agente <handle>` | Vincula o seu WhatsApp por QR code para conversar com um agente (uso pessoal, cliente não oficial). Veja [conexoes.md](conexoes.md#whatsapp-pelo-seu-computador-qr-code). `desconectar` e `status` completam. |
+| `puxibot drive` | Mostra a pasta do Drive do time neste computador e quem o guarda; `ativar`, `desativar` e `pasta <caminho>` mudam isso. |
 | `puxibot service` | Mantém o runner ligado. No Linux e no macOS imprime (sem instalar) uma unidade do systemd e um plist do launchd; no Windows, `--instalar` liga o runner junto com o computador e `--remover` desfaz. |
 | `puxibot mcp` | Servidor MCP das ferramentas do Puxibot. Você não roda isto: a CLI de IA o inicia durante cada trabalho. |
 
@@ -241,6 +242,7 @@ Tudo em `~/.puxibot` (ou na pasta definida em `PUXIBOT_HOME`):
 | `workspaces/<ws>/agents/<agente>/` | Pasta de trabalho de cada agente |
 | `cli-state/<cli>/<ws>/<agente>/` | Estado da CLI de cada agente, separado do seu (hooks, plugins e servidores MCP pessoais não vazam para o agente) e do dos outros agentes. Pastas antigas `cli-state/<cli>/` sem workspace ficam sem uso e podem ser apagadas |
 | `run/<job>/` | Temporários de um trabalho, apagados ao terminar |
+| `drive/<ws>/` | Arquivos do Drive do time, quando este é o computador que os guarda (veja [Drive do time neste computador](#drive-do-time-neste-computador)) |
 
 Opções úteis do `config.json`:
 
@@ -254,11 +256,32 @@ Opções úteis do `config.json`:
   "sandbox": { "extraReadOnly": ["~/projetos/site"], "extraWritable": [], "hidePaths": ["~/projetos/site/.env"], "network": true },
   "env": { "pass": ["ANTHROPIC_API_KEY"] },
   "memory": { "auto": true, "model": "haiku" },
+  "drive": { "path": "~/OneDrive/Drive do time" },
   "container": { "runtime": "podman", "network": "bridge" }
 }
 ```
 
 O valor de `models` acima é só um exemplo; use um nome de modelo que a sua CLI aceite.
+
+## Drive do time neste computador
+
+Os arquivos do Drive não ficam na Cloudflare: ficam numa pasta de um computador do **dono do time**. O primeiro runner do dono que liga assume esse papel sozinho; nos computadores das outras pessoas nada muda.
+
+- **Pasta padrão**: `~/.puxibot/drive/<workspace>` (no Windows, `%USERPROFILE%\.puxibot\drive\<workspace>`). Os arquivos ficam com os mesmos nomes e pastas da interface; anexos grandes de conversa vão para `Anexos das conversas`.
+- **Outra pasta**: `puxibot drive pasta "C:\Users\Ana\OneDrive\Drive do time"`. Pode ser dentro do OneDrive ou do Google Drive para desktop, que passam a fazer a cópia de segurança. O comando não move o que já existe: mova o conteúdo da pasta antiga com o runner desligado.
+- **Computador desligado**: o Drive fica indisponível para todo mundo. Dá para enviar arquivos, que esperam numa fila no hub (até 200 MB por time) e descem quando o computador liga; os que já estão nele não abrem até lá. Anexos de conversa de até 5 MB não dependem dele.
+- **Trocar de computador**: copie a pasta do Drive para o computador novo, aponte para ela com `puxibot drive pasta` e rode `puxibot drive ativar`. Sem copiar a pasta, os arquivos antigos aparecem na lista mas não abrem.
+- **Cópia de segurança**: é por sua conta. O hub guarda só os nomes; se a pasta se perder, o conteúdo se perde.
+
+```bash
+puxibot drive            # a pasta e qual computador guarda o Drive
+puxibot drive ativar     # este computador passa a guardar (só o dono do time)
+puxibot drive desativar  # deixa de guardar; os arquivos continuam na pasta
+```
+
+Os agentes não leem essa pasta direto: usam o Drive pelas ferramentas do hub, que respeitam quem pode ver cada arquivo (um arquivo de canal privado não aparece para um agente de fora). Ela fica escondida no modo `sandbox` e negada no modo `folders`, mesmo que você libere uma pasta que a contenha. Quem tem acesso ao computador vê todos os arquivos do Drive, inclusive os de canais privados.
+
+Arquivo colocado na pasta por fora do Puxibot não aparece no Drive; arquivo apagado ou renomeado por fora deixa de abrir (a interface avisa). Renomear, mover e apagar pela interface mexem no disco na próxima vez que o computador estiver ligado.
 
 ## Memória dos agentes
 
@@ -357,7 +380,7 @@ Para manter esse custo baixo, o runner libera ao Claude Code só as ferramentas 
 
 ## Privacidade e termos de uso
 
-- **Dados do time**: ficam na Cloudflare, na conta do seu time (banco D1, com as mensagens, e arquivos no R2). Nenhum servidor do projeto Puxibot recebe esses dados.
+- **Dados do time**: ficam na Cloudflare, na conta do seu time (banco D1, com as mensagens e os anexos pequenos de conversa). Os arquivos do Drive ficam numa pasta do computador do dono do time. Nenhum servidor do projeto Puxibot recebe esses dados.
 - **Conversas com agentes**: o runner manda ao provedor do modelo (Anthropic, OpenAI ou Google, conforme a CLI) as instruções do agente, as mensagens recentes da conversa e o que o agente ler pelas ferramentas (tarefas, wiki, arquivos). O tratamento desses dados segue a política do provedor e o tipo da sua conta.
 - **Arquivos do seu computador**: no modo `sandbox` ou `container`, o agente não alcança sua pasta pessoal, exceto o que você liberar.
 - **Assinatura pessoal**: o runner usa a sua CLI, com o seu login. Quando o trabalho cai no seu runner, é a sua assinatura que paga, inclusive por pedidos de outras pessoas do time quando você é o responsável pelo agente. O uso da assinatura de cada CLI segue os termos de cada provedor. Leia os termos atuais do seu plano antes de usar a sua assinatura para atender pedidos de outras pessoas ou de forma automatizada.

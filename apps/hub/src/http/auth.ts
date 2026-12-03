@@ -132,7 +132,9 @@ export const requireMember: MiddlewareHandler<WsEnv> = async (c, next) => {
     const isRunnerSocket = path === `/api/workspaces/${wsId}/runner`;
     // O runner pode remover o próprio registro (`puxibot logout`); a rota confere que é o mesmo token.
     const isRunnerSelfDelete = c.req.method === "DELETE" && path.startsWith(`/api/workspaces/${wsId}/runners/`);
-    if (auth.tokenKind === "runner" && !isRunnerSocket && !isRunnerSelfDelete) {
+    // O computador do Drive busca e entrega arquivos por HTTP; as rotas conferem que é o runner certo.
+    const isDriveHost = path.startsWith(`/api/workspaces/${wsId}/drive/host/`);
+    if (auth.tokenKind === "runner" && !isRunnerSocket && !isRunnerSelfDelete && !isDriveHost) {
       throw forbidden("Token de runner só vale para a conexão do runner.", "runner_token_not_allowed");
     }
   }

@@ -10,6 +10,7 @@ import {
   FolderInput,
   FolderOpen,
   FolderPlus,
+  HardDrive,
   LayoutGrid,
   List,
   Loader2,
@@ -20,7 +21,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import type { FileDTO } from "@puxibot/shared";
+import type { DriveStatusDTO, FileDTO } from "@puxibot/shared";
 import { api, errorMessage } from "../../api";
 import { useWorkspace } from "../../store/workspace";
 import { Button, ConfirmDialog, EmptyState, ErrorState, IconButton, LoadingState } from "../../components/ui";
@@ -32,7 +33,7 @@ import { cn } from "../../lib/cn";
 import { PageHeader } from "../shell/PageHeader";
 import { useWsId } from "../shell/hooks";
 import { allFolders, breadcrumb, childFolders, countInFolder, folderName, MAX_UPLOAD_BYTES, normalizeFolder, visibleFiles } from "./driveModel";
-import { FileAuthor, FileOrigin, FileThumb, KindIcon } from "./FileBits";
+import { FileAuthor, FileOrigin, FileQueued, FileThumb, KindIcon } from "./FileBits";
 import { FilePreview } from "./FilePreview";
 import { MoveDialog, NewFolderDialog, RenameDialog } from "./FileDialogs";
 
@@ -82,11 +83,25 @@ export function DrivePage() {
   const inputRef = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
 
+  const [drive, setDrive] = useState<DriveStatusDTO | null>(null);
+  const runners = useWorkspace((s) => s.runners);
   const load = useCallback(() => {
     setError(null);
     loadFiles().catch((e) => setError(errorMessage(e)));
   }, [loadFiles]);
   useEffect(load, [load]);
+  // Recarrega quando um computador liga ou desliga, e depois de cada envio (a fila muda).
+  const sentCount = uploads.filter((u) => u.status === "done").length;
+  useEffect(() => {
+    let alive = true;
+    api
+      .driveStatus(ws)
+      .then((d) => alive && setDrive(d))
+      .catch(() => alive && setDrive(null));
+    return () => {
+      alive = false;
+    };
+  }, [ws, runners, sentCount]);
 
   const files = useMemo(() => Object.values(filesMap), [filesMap]);
   const folders = useMemo(() => allFolders(files, localFolders), [files, localFolders]);
@@ -253,6 +268,8 @@ export function DrivePage() {
         }
       />
 
+      <DriveNotice drive={drive} />
+
       <div className="flex flex-col gap-2 border-b border-line bg-surface px-3 py-2 sm:flex-row sm:items-center md:px-5">
         <nav aria-label="Pastas" className="tb-scroll min-w-0 flex-1 overflow-x-auto">
           <ol className="flex items-center gap-0.5 text-sm whitespace-nowrap">
@@ -409,6 +426,30 @@ export function DrivePage() {
   );
 }
 
+/** Onde os arquivos ficam e o que muda quando o computador que guarda o Drive está desligado. */
+function DriveNotice({ drive }: { drive: DriveStatusDTO | null }) {
+  if (!drive || (drive.host?.online && drive.queued === 0)) return null;
+  let text: string;
+  if (!drive.host) {
+    text =
+      "O Drive ainda não tem um computador. Os arquivos ficam guardados no computador do dono do time: até ele ligar o Puxibot, o que você enviar espera numa fila.";
+  } else if (!drive.host.online) {
+    text = `O computador que guarda o Drive (${drive.host.name}) está desligado. Dá para enviar arquivos, que esperam numa fila, mas os que já estão nele só abrem quando ele ligar.`;
+  } else {
+    text = `${drive.queued} ${drive.queued === 1 ? "arquivo está indo" : "arquivos estão indo"} para o computador que guarda o Drive (${drive.host.name}).`;
+  }
+  const waiting = drive.queued > 0 && !drive.host?.online ? ` Na fila: ${drive.queued} (${formatBytes(drive.hubBytes)} de ${formatBytes(drive.hubQuotaBytes)}).` : "";
+  return (
+    <p role="status" className="flex items-start gap-2 border-b border-line bg-surface-2 px-3 py-2 text-sm text-muted md:px-5">
+      <HardDrive className="mt-0.5 size-4 shrink-0" aria-hidden />
+      <span>
+        {text}
+        {waiting}
+      </span>
+    </p>
+  );
+}
+
 function ViewButton({ active, label, onClick, children }: { active: boolean; label: string; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
@@ -486,6 +527,7 @@ function GridCard({ ws, file, showFolder, onOpen, onAction }: { ws: string; file
         <div className="flex items-start gap-1">
           <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-left" title={file.name}>
             <span className="line-clamp-2 text-sm font-medium break-all">{file.name}</span>
+            <FileQueued file={file} />
           </button>
           <FileMenu ws={ws} file={file} onOpen={onOpen} onAction={onAction} className="-mt-1 -mr-1 size-8" />
         </div>
@@ -558,7 +600,10 @@ function FileTable({
                     </span>
                   )}
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{f.name}</span>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate font-medium">{f.name}</span>
+                      <FileQueued file={f} />
+                    </span>
                     <span className="block truncate text-xs text-muted md:hidden">
                       {formatRelative(f.createdAt)} · {formatBytes(f.size)}
                     </span>

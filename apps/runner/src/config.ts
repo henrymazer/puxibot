@@ -9,6 +9,7 @@
  *   cli-state/<cli>/<ws>/<agentId>/ estado próprio da CLI de cada agente (sessões, cache),
  *                    separado do da pessoa e do dos outros agentes
  *   run/<jobId>/     arquivos temporários de um job (apagados ao terminar)
+ *   drive/<ws>/      arquivos do Drive do time, quando este é o computador que os guarda
  */
 import { promises as fs, mkdirSync, readFileSync, writeFileSync, renameSync, chmodSync, existsSync, statSync } from "node:fs";
 import os from "node:os";
@@ -76,6 +77,13 @@ export interface RunnerConfig {
    * aceita mensagens de `allowedNumber`). As chaves ficam em `whatsapp/session/`, fora deste arquivo.
    */
   whatsapp?: { enabled?: boolean; mode?: "self-chat" | "bot"; allowedNumber?: string; agent?: string };
+  /**
+   * Drive do time neste computador. Só vale no computador do dono do workspace: o primeiro runner
+   * dele que liga passa a guardar os arquivos do Drive (ou o que rodar `puxibot drive ativar`).
+   * `path`: a pasta (padrão `~/.puxibot/drive/<workspace>`; pode ficar dentro do OneDrive ou do
+   * Google Drive). `enabled: false`: este computador nunca guarda o Drive.
+   */
+  drive?: { enabled?: boolean; path?: string };
   container?: {
     runtime?: "docker" | "podman";
     /** Imagem própria; padrão: construída a partir de docker/Dockerfile. */

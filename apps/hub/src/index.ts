@@ -2,15 +2,19 @@ import { buildApp } from "./app";
 import type { AppEnv } from "./env";
 import { wakeRoutineHubs } from "./domain/routines";
 import { pruneRateLimits } from "./lib/rateLimit";
+import { migrateLegacyFiles } from "./domain/drive";
+import { pruneFileStore } from "./domain/fileStore";
 
 export { WorkspaceHub } from "./do/WorkspaceHub";
 
 const app = buildApp();
 
-/** Limpeza periódica: janelas de limite de tentativas e pareamentos vencidos. */
+/** Limpeza periódica: limite de tentativas, pareamentos vencidos, cópias temporárias de arquivos e migração do R2 antigo. */
 async function housekeeping(env: AppEnv): Promise<void> {
   await pruneRateLimits(env.DB);
   await env.DB.prepare("DELETE FROM runner_pairings WHERE expires_at <= ?").bind(Date.now()).run();
+  await pruneFileStore(env.DB);
+  await migrateLegacyFiles(env);
 }
 
 export default {

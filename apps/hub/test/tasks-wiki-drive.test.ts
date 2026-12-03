@@ -151,8 +151,13 @@ async function upload(cookie: string, base: string, fields: Record<string, strin
   return call(`${base}/files`, { method: "POST", headers: { Cookie: cookie }, body: form });
 }
 
+async function chunkCount(fileId: string): Promise<number> {
+  const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM file_chunks WHERE file_id = ?").bind(fileId).first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
 describe("drive", () => {
-  it("upload para o R2, listagem, download em stream, renomear, mover e apagar; anexo fora do drive", async () => {
+  it("upload, listagem, download em stream, renomear, mover e apagar; anexo fora do drive", async () => {
     const { owner, ws, base } = await setup();
     const browser = await openBrowserSocket(owner, ws.id);
     const res = await upload(owner.cookie!, base, { folder: "Relatórios" }, "olá, mundo", "relatório.txt");
@@ -160,8 +165,9 @@ describe("drive", () => {
     const file = (await res.json()) as FileDTO;
     expect(file).toMatchObject({ name: "relatório.txt", mime: "text/plain", size: 11, folder: "Relatórios", inDrive: true, author: { type: "user", id: owner.userId } });
     await browser.waitFor<Extract<ClientEvent, { type: "file.created" }>>((m) => m.type === "file.created" && m.file.id === file.id);
-    const obj = await env.FILES.get(`ws/${ws.id}/${file.id}/relatório.txt`);
-    expect(await obj?.text()).toBe("olá, mundo");
+    // Sem computador do Drive ainda: o arquivo espera na fila, com o conteúdo no banco do hub.
+    expect(file.location).toBe("queued");
+    expect(await chunkCount(file.id)).toBe(1);
 
     const dl = await call(`${base}/files/${file.id}/content`, { headers: { Cookie: owner.cookie! } });
     expect(dl.status).toBe(200);
@@ -181,6 +187,7 @@ describe("drive", () => {
     const general = (await owner.get<{ items: { id: string; name: string }[] }>(`${base}/channels`)).body.items.find((c) => c.name === "general")!;
     const att = (await (await upload(owner.cookie!, base, { inDrive: "0", channelId: general.id }, "anexo")).json()) as FileDTO;
     expect(att.inDrive).toBe(false);
+    expect(att.location).toBe("hub");
     expect((await owner.get<{ items: FileDTO[] }>(`${base}/files`)).body.items.map((f) => f.id)).toEqual([file.id]);
     const msg = await owner.post<{ attachments: { fileId: string }[] }>(`${base}/channels/${general.id}/messages`, { body: "segue", attachmentIds: [att.id] });
     expect(msg.body.attachments[0]!.fileId).toBe(att.id);
@@ -191,7 +198,7 @@ describe("drive", () => {
     await zeca.post(`/api/invites/${inv.body.code}/accept`);
     expect((await zeca.del(`${base}/files/${file.id}`)).status).toBe(403);
     expect((await owner.del(`${base}/files/${file.id}`)).status).toBe(204);
-    expect(await env.FILES.get(`ws/${ws.id}/${file.id}/relatório.txt`)).toBeNull();
+    expect(await chunkCount(file.id)).toBe(0);
     browser.close();
   });
 

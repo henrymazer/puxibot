@@ -4,6 +4,8 @@ import { badRequest, HttpError, notFound } from "../lib/errors";
 import { likePattern, type Actor } from "./actor";
 import { channelAudience, getChannel, isChannelMember, isOpenChannel } from "./channels";
 import type { HubCtx } from "./context";
+import { ATTACHMENT_HUB_MAX_BYTES, DRIVE_FETCH_TIMEOUT_MS, driveHost, pokeDrive, queueDiskDelete } from "./drive";
+import { chunkStream, deleteChunks, makeRoom, writeChunks } from "./fileStore";
 import { toFileDTO, type ChannelRow, type FileRow } from "./rows";
 
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -107,8 +109,11 @@ function truthy(v: File | string | null | undefined, def: boolean): boolean {
 }
 
 /**
- * Upload `multipart/form-data` (`file`, `folder?`, `channelId?`, `inDrive?`) para o R2 em `ws/<ws>/<id>/<nome>`.
+ * Upload `multipart/form-data` (`file`, `folder?`, `channelId?`, `inDrive?`).
  * Limite: 25 MB (confere `Content-Length` antes de ler o corpo e o tamanho do arquivo depois).
+ *
+ * O conteúdo entra em pedaços no banco. Anexo pequeno de conversa fica ali; arquivo do Drive (ou anexo
+ * grande) fica na fila de espera (`sync = 'store'`) até o computador do Drive buscá-lo e guardá-lo.
  */
 export async function uploadFromRequest(ctx: HubCtx, actor: Actor, req: Request): Promise<FileDTO> {
   const db = ctx.env.DB;
@@ -143,12 +148,22 @@ export async function uploadFromRequest(ctx: HubCtx, actor: Actor, req: Request)
   const name = sanitizeName(file.name || "arquivo");
   const mime = sanitizeMime(file.type);
   const id = newId();
-  const key = `ws/${ctx.wsId}/${id}/${name}`;
-  await ctx.env.FILES.put(key, file, { httpMetadata: { contentType: mime } });
+  const inDrive = truthy(form.get("inDrive"), true);
+  const toComputer = inDrive || file.size > ATTACHMENT_HUB_MAX_BYTES;
+  if (!(await makeRoom(ctx.env, ctx.wsId, file.size))) {
+    throw new HttpError(
+      507,
+      "hub_storage_full",
+      toComputer
+        ? "A fila de espera do Drive está cheia. Ligue o computador que guarda o Drive para ele buscar os arquivos e tente de novo."
+        : "O espaço para anexos de conversa acabou. Apague anexos antigos ou envie o arquivo pelo Drive.",
+    );
+  }
+  await writeChunks(db, id, file.stream() as ReadableStream<Uint8Array>, MAX_FILE_BYTES);
   const row: FileRow = {
     id,
     workspace_id: ctx.wsId,
-    r2_key: key,
+    storage_key: "",
     name,
     mime,
     size: file.size,
@@ -156,18 +171,22 @@ export async function uploadFromRequest(ctx: HubCtx, actor: Actor, req: Request)
     author_type: actor.ref.type,
     author_id: actor.ref.id,
     channel_id: channel?.id ?? null,
-    in_drive: truthy(form.get("inDrive"), true) ? 1 : 0,
+    in_drive: inDrive ? 1 : 0,
     created_at: Date.now(),
     on_behalf_of_user_id: actor.onBehalfOfUserId,
+    storage: "db",
+    sync: toComputer ? "store" : null,
+    cached_at: null,
+    fetch_at: null,
   };
   try {
     await run(
       db,
-      `INSERT INTO files (id, workspace_id, r2_key, name, mime, size, folder, author_type, author_id, channel_id, in_drive, created_at, on_behalf_of_user_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO files (id, workspace_id, storage_key, name, mime, size, folder, author_type, author_id, channel_id, in_drive, created_at, on_behalf_of_user_id, storage, sync)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       row.id,
       row.workspace_id,
-      row.r2_key,
+      row.storage_key,
       row.name,
       row.mime,
       row.size,
@@ -178,11 +197,14 @@ export async function uploadFromRequest(ctx: HubCtx, actor: Actor, req: Request)
       row.in_drive,
       row.created_at,
       row.on_behalf_of_user_id,
+      row.storage,
+      row.sync,
     );
   } catch (err) {
-    await ctx.env.FILES.delete(key);
+    await deleteChunks(db, id);
     throw err;
   }
+  if (toComputer) await pokeDrive(ctx);
   const dto = toFileDTO(row);
   if (row.in_drive === 1) await ctx.rt.publish({ type: "file.created", file: dto }, channel ? await channelAudience(db, channel) : null);
   return dto;
@@ -191,24 +213,55 @@ export async function uploadFromRequest(ctx: HubCtx, actor: Actor, req: Request)
 /** Tipos que podem abrir no navegador (com `?inline=1`); o resto sempre baixa, para não executar HTML/SVG na origem do app. */
 const INLINE_SAFE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|text\/plain|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+)$/i;
 
-export async function fileContentResponse(env: { FILES: R2Bucket }, file: FileRow, inline: boolean): Promise<Response> {
-  const obj = await env.FILES.get(file.r2_key);
-  if (!obj) throw notFound("O conteúdo do arquivo não está mais disponível.");
+/** O conteúdo está no banco do hub agora (anexo, fila de espera ou cópia temporária)? */
+function inHub(file: FileRow): boolean {
+  return file.storage === "db" || (file.storage === "runner" && file.cached_at != null);
+}
+
+/**
+ * Corpo do arquivo. Se ele está no computador do Drive e não há cópia no hub, pede a cópia ao
+ * computador e espera; com o computador desligado, responde 503 (`drive_offline`).
+ */
+async function fileBody(ctx: HubCtx, file: FileRow): Promise<{ body: ReadableStream; size: number }> {
+  const db = ctx.env.DB;
+  if (file.storage === "r2") {
+    const obj = await ctx.env.FILES?.get(file.storage_key);
+    if (!obj) throw notFound("O conteúdo do arquivo não está mais disponível.");
+    return { body: obj.body, size: obj.size };
+  }
+  if (inHub(file)) return { body: chunkStream(db, file.id), size: file.size };
+  if (!file.storage_key) throw notFound("O conteúdo do arquivo não está mais disponível.");
+  const host = await driveHost(ctx);
+  if (!host) throw new HttpError(503, "drive_offline", "O Drive está sem computador. O dono do time precisa ligar o Puxibot no computador que guarda os arquivos.");
+  if (!host.online) throw new HttpError(503, "drive_offline", `O computador que guarda o Drive (${host.name}) está desligado. O arquivo volta quando ele ligar.`);
+  await run(db, "UPDATE files SET fetch_at = ? WHERE workspace_id = ? AND id = ?", Date.now(), ctx.wsId, file.id);
+  const waiting = ctx.rt.driveWait(file.id, DRIVE_FETCH_TIMEOUT_MS);
+  await ctx.rt.drivePoke(host.runnerId);
+  const outcome = await waiting;
+  if (outcome === "missing") throw notFound("O arquivo não está mais na pasta do Drive do computador.");
+  const fresh = await getFileRow(db, ctx.wsId, file.id);
+  if (!fresh || !inHub(fresh)) {
+    throw new HttpError(503, "drive_offline", `O computador que guarda o Drive (${host.name}) não respondeu a tempo. Tente de novo.`);
+  }
+  return { body: chunkStream(db, fresh.id), size: fresh.size };
+}
+
+export async function fileContentResponse(ctx: HubCtx, file: FileRow, inline: boolean): Promise<Response> {
+  const { body, size } = await fileBody(ctx, file);
   const asciiName = file.name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
   // Tipos que o navegador executaria (HTML, SVG, XML, JS...) nunca saem com o tipo original na origem do app.
   const safe = INLINE_SAFE.test(file.mime);
   const disposition = inline && safe ? "inline" : "attachment";
   const headers = new Headers({
     "Content-Type": safe ? file.mime : "application/octet-stream",
-    "Content-Length": String(obj.size),
+    "Content-Length": String(size),
     "Content-Disposition": `${disposition}; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
     "X-Content-Type-Options": "nosniff",
     // Mesmo aberto no navegador, o arquivo não roda script nem carrega nada; só a interface do próprio hub o emoldura.
     "Content-Security-Policy": disposition === "inline" ? "sandbox; default-src 'none'; frame-ancestors 'self'" : "sandbox; default-src 'none'; frame-ancestors 'none'",
     "Cache-Control": "private, max-age=300",
-    ETag: obj.httpEtag,
   });
-  return new Response(obj.body, { headers });
+  return new Response(body, { headers });
 }
 
 export async function updateFile(
@@ -222,15 +275,21 @@ export async function updateFile(
     folder: input.folder !== undefined ? normalizeFolder(input.folder) : file.folder,
     in_drive: input.inDrive !== undefined ? (input.inDrive ? 1 : 0) : file.in_drive,
   };
+  const moved = next.name !== file.name || next.folder !== file.folder || next.in_drive !== file.in_drive;
+  // Já está no computador: o arquivo no disco acompanha o nome e a pasta. Anexo que entra no Drive vai para lá.
+  if (file.storage === "runner" && moved) next.sync = "relocate";
+  else if (file.storage === "db" && next.in_drive === 1) next.sync = "store";
   await run(
     ctx.env.DB,
-    "UPDATE files SET name = ?, folder = ?, in_drive = ? WHERE workspace_id = ? AND id = ?",
+    "UPDATE files SET name = ?, folder = ?, in_drive = ?, sync = ? WHERE workspace_id = ? AND id = ?",
     next.name,
     next.folder,
     next.in_drive,
+    next.sync,
     ctx.wsId,
     file.id,
   );
+  if (next.sync !== file.sync) await pokeDrive(ctx);
   const dto = toFileDTO(next);
   if (next.in_drive === 1) {
     const ch = next.channel_id ? await getChannel(ctx.env.DB, ctx.wsId, next.channel_id) : null;
@@ -240,6 +299,13 @@ export async function updateFile(
 }
 
 export async function deleteFile(ctx: HubCtx, file: FileRow): Promise<void> {
-  await ctx.env.FILES.delete(file.r2_key);
-  await run(ctx.env.DB, "DELETE FROM files WHERE workspace_id = ? AND id = ?", ctx.wsId, file.id);
+  const db = ctx.env.DB;
+  await run(db, "DELETE FROM files WHERE workspace_id = ? AND id = ?", ctx.wsId, file.id);
+  await deleteChunks(db, file.id);
+  if (file.storage === "r2") await ctx.env.FILES?.delete(file.storage_key);
+  if (file.storage === "runner" && file.storage_key) {
+    // O arquivo sai do disco quando o computador do Drive estiver ligado.
+    await queueDiskDelete(db, ctx.wsId, file.storage_key);
+    await pokeDrive(ctx);
+  }
 }

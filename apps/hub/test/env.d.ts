@@ -5,5 +5,7 @@ declare namespace Cloudflare {
     VAPID_PUBLIC_KEY: string;
     VAPID_PRIVATE_KEY: string;
     TELEGRAM_BOT_TOKEN: string;
+    // R2 de instalações antigas: só existe nos testes da migração.
+    FILES: R2Bucket;
   }
 }

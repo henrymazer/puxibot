@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-/** CLI `puxibot`: login, start, status, logout, doctor, service, mcp e mcp-proxy. */
+/** CLI `puxibot`: login, start, status, logout, doctor, pastas, drive, service, mcp e mcp-proxy. */
 import { Command, InvalidArgumentError } from "commander";
 import { ISOLATION_MODES, type IsolationMode } from "@puxibot/shared";
-import { loadConfig, saveConfig } from "./config.js";
+import { loadConfig, loadToken, saveConfig, updateConfig } from "./config.js";
+import { claimDriveHost, driveEnabled, driveHostStatus, DriveNotRegisteredError, driveRoot, folderHasFiles, releaseDriveHost, setDriveFolder } from "./drive.js";
 import { doctor, formatDoctor, status, statusReport } from "./doctor.js";
 import { addFolder, listFolders, removeFolder } from "./folders.js";
 import { createLogger } from "./log.js";
@@ -116,6 +117,67 @@ program
   .option("--json", "saída em JSON")
   .action((o: { json?: boolean }) => {
     console.log(o.json ? JSON.stringify(statusReport(), null, 2) : status());
+  });
+
+const drive = program.command("drive").description("Drive do time guardado neste computador (só no computador do dono do time)");
+drive
+  .command("status", { isDefault: true })
+  .description("mostra a pasta do Drive e se este computador é o que guarda os arquivos")
+  .action(async () => {
+    const cfg = loadConfig();
+    console.log(`Pasta do Drive neste computador: ${driveRoot(cfg)}`);
+    if (!driveEnabled(cfg)) return console.log("Desativado aqui (`puxibot drive ativar` liga de novo).");
+    const token = loadToken();
+    if (!token) return console.log("Este computador ainda não está ligado ao time (`puxibot login`).");
+    const st = await driveHostStatus(cfg, token);
+    if (st.isHost) console.log("Este computador guarda o Drive do time. Deixe o Puxibot ligado para os arquivos ficarem disponíveis.");
+    else if (st.host) console.log(`Quem guarda o Drive do time é outro computador: ${st.host.name} (${st.host.online ? "ligado" : "desligado"}).`);
+    else console.log("O Drive do time ainda não tem computador. O primeiro runner do dono do time que ligar assume; ou rode `puxibot drive ativar` aqui.");
+    if (st.queued) console.log(`${st.queued} arquivo(s) esperando o computador do Drive buscar.`);
+  });
+drive
+  .command("ativar")
+  .description("este computador passa a guardar o Drive do time (reinicie o `puxibot start` para valer)")
+  .option("--pasta <pasta>", "onde guardar os arquivos (pode ser dentro do OneDrive ou do Google Drive)")
+  .action(async (o: { pasta?: string }) => {
+    const token = loadToken();
+    if (!token) throw new Error("este computador ainda não está ligado ao time; rode `puxibot login <url-do-hub>` antes");
+    const before = loadConfig();
+    const dir = o.pasta ? setDriveFolder(o.pasta) : driveRoot(before);
+    const cfg = updateConfig({ drive: { ...loadConfig().drive, enabled: true } });
+    let r: { previous: string | null };
+    try {
+      r = await claimDriveHost(cfg, token);
+    } catch (e) {
+      if (!(e instanceof DriveNotRegisteredError)) throw e;
+      // Primeira vez neste computador: o hub só o conhece depois do primeiro `puxibot start`.
+      console.log(`Pasta do Drive: ${dir}`);
+      console.log("Rode `puxibot start`: este computador assume o Drive ao ligar, se nenhum outro estiver guardando. Se outro estiver, rode `puxibot drive ativar` de novo depois.");
+      return;
+    }
+    console.log(`Este computador agora guarda o Drive do time, em: ${dir}`);
+    if (r.previous) console.log("Outro computador guardava o Drive antes. Os arquivos que estavam nele só voltam a abrir se você copiar a pasta do Drive de lá para cá.");
+    console.log("Com o Puxibot ligado neste computador, os arquivos já começam a chegar. Se você trocou a pasta, reinicie o `puxibot start` (ou a janela do Puxibot).");
+  });
+drive
+  .command("pasta")
+  .description("troca a pasta do Drive neste computador (não move os arquivos que já existem)")
+  .argument("<pasta>", "caminho da pasta")
+  .action((dir: string) => {
+    const before = driveRoot(loadConfig());
+    const p = setDriveFolder(dir);
+    console.log(`Pasta do Drive: ${p}`);
+    if (before !== p && folderHasFiles(before)) console.log(`Os arquivos que já estavam em ${before} não foram movidos: mova o conteúdo dessa pasta para a nova, com o Puxibot desligado.`);
+    console.log("Reinicie o `puxibot start` para valer.");
+  });
+drive
+  .command("desativar")
+  .description("este computador deixa de guardar o Drive do time (os arquivos continuam na pasta)")
+  .action(async () => {
+    const token = loadToken();
+    const cfg = updateConfig({ drive: { ...loadConfig().drive, enabled: false } });
+    if (token) await releaseDriveHost(cfg, token).catch((e: unknown) => console.log(`Aviso: ${e instanceof Error ? e.message : String(e)}`));
+    console.log("Este computador não guarda mais o Drive do time. Os arquivos continuam na pasta, mas ficam indisponíveis no Puxibot até um computador assumir.");
   });
 
 const pastas = program.command("pastas").description("pastas do computador que os agentes podem usar, além da pasta de trabalho de cada um");

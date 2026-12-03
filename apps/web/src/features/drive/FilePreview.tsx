@@ -16,6 +16,7 @@ export function FilePreview({ ws, file, onClose }: { ws: string; file: FileDTO; 
   const url = api.fileUrl(ws, file.id);
   /** Para mostrar aqui dentro e em outra aba; `url` (sem inline) baixa. */
   const viewUrl = api.fileUrl(ws, file.id, { inline: true });
+  const ready = useFileReady(viewUrl, file.location === "computer");
   return (
     <Modal
       open
@@ -68,7 +69,15 @@ export function FilePreview({ ws, file, onClose }: { ws: string; file: FileDTO; 
           )}
         </dl>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-line bg-surface-2">
-          {kind === "image" ? (
+          {ready.state === "loading" ? (
+            <div className="flex flex-1 items-center justify-center p-8">
+              <Spinner label="Buscando o arquivo no computador que guarda o Drive" />
+            </div>
+          ) : ready.state === "error" ? (
+            <div className="p-4">
+              <InlineError message={ready.message} />
+            </div>
+          ) : kind === "image" ? (
             <div className="flex flex-1 items-center justify-center overflow-auto p-2">
               <img src={viewUrl} alt={file.name} className="max-h-full max-w-full object-contain" />
             </div>
@@ -98,6 +107,38 @@ export function FilePreview({ ws, file, onClose }: { ws: string; file: FileDTO; 
   );
 }
 
+type Ready = { state: "ready" } | { state: "loading" } | { state: "error"; message: string };
+
+/**
+ * Arquivo guardado no computador do Drive: pede o conteúdo antes de montar a pré-visualização, para
+ * mostrar a explicação do hub (computador desligado, arquivo fora da pasta) em vez de uma imagem quebrada.
+ * A resposta fica no cache do navegador, então a pré-visualização em seguida não busca de novo.
+ */
+function useFileReady(url: string, check: boolean): Ready {
+  const [ready, setReady] = useState<Ready>(check ? { state: "loading" } : { state: "ready" });
+  useEffect(() => {
+    if (!check) return void setReady({ state: "ready" });
+    let alive = true;
+    setReady({ state: "loading" });
+    fetch(url, { credentials: "include" })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(await serverMessage(res));
+        await res.blob();
+        if (alive) setReady({ state: "ready" });
+      })
+      .catch((e) => alive && setReady({ state: "error", message: errorMessage(e) }));
+    return () => {
+      alive = false;
+    };
+  }, [url, check]);
+  return ready;
+}
+
+async function serverMessage(res: Response): Promise<string> {
+  const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+  return body?.error?.message ?? (res.status === 404 ? "Arquivo não encontrado." : "Não deu para abrir o arquivo.");
+}
+
 function TextPreview({ url, markdown }: { url: string; markdown: boolean }) {
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -108,7 +149,7 @@ function TextPreview({ url, markdown }: { url: string; markdown: boolean }) {
     setError(null);
     fetch(url, { credentials: "include" })
       .then(async (res) => {
-        if (!res.ok) throw new Error(res.status === 404 ? "Arquivo não encontrado." : "Não deu para abrir o arquivo.");
+        if (!res.ok) throw new Error(await serverMessage(res));
         const t = await res.text();
         if (!alive) return;
         setCut(t.length > MAX_TEXT);

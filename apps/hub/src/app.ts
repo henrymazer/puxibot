@@ -15,6 +15,7 @@ import { pairingRoutes, tokenRoutes } from "./routes/tokens";
 import { workspaceCreateRoutes, workspaceRoutes } from "./routes/workspaces";
 import { accountRoutes } from "./routes/account";
 import { fileRoutes } from "./routes/files";
+import { driveRoutes } from "./routes/drive";
 import { knowledgeRoutes } from "./routes/knowledge";
 import { mcpRoutes } from "./routes/mcp";
 import { miscRoutes } from "./routes/misc";
@@ -42,6 +43,7 @@ const workspaceRouters: WsApp[] = [
   workspaceRoutes,
   workspaceInviteRoutes,
   tokenRoutes,
+  driveRoutes,
   realtimeRoutes,
   channelRoutes,
   agentRoutes,

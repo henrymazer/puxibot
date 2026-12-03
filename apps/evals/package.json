@@ -14,7 +14,7 @@
     "@puxibot/shared": "*"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
+    "@types/node": "^22.20.7",
     "tsx": "^4.23.15"
   },
   "engines": {

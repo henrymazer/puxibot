@@ -4,7 +4,7 @@ O runner é o programa que executa os agentes do seu time no seu computador. Ele
 
 ## Requisitos
 
-- Linux, ou Windows com WSL2 (rode tudo dentro do WSL2). macOS está escrito, mas não foi testado.
+- Linux, Windows com WSL2 (rode tudo dentro do WSL2) ou Windows direto, sem WSL (veja [Windows sem WSL](#windows-sem-wsl)). macOS está escrito, mas não foi testado.
 - Node.js 22 ou mais novo e o git.
 - Pelo menos uma CLI de IA instalada e com login feito:
   - Claude Code: rode `claude` e entre com sua conta;
@@ -93,6 +93,43 @@ O `npm link` deixa o comando `puxibot` disponível no terminal (`puxibot --versi
 
 Para atualizar, na pasta do repositório: `git pull`, `npm install` e `npm run build -w @puxibot/runner`. Reinicie o `puxibot start` depois.
 
+## Windows sem WSL
+
+O runner roda direto no Windows (testado no Windows 11 com o Claude Code 2.1.333 instalado pelo instalador nativo). Lá não existe o sandbox do sistema, então o modo padrão é o `folders`:
+
+- o agente fica sem terminal (nem Bash nem PowerShell);
+- ele só lê e grava na própria pasta de trabalho (`%USERPROFILE%\.puxibot\workspaces\...`) e nas pastas que você liberar;
+- as instruções do agente dizem quais são essas pastas.
+
+Para liberar pastas, use o comando `puxibot pastas` (reinicie o `puxibot start` depois):
+
+```powershell
+puxibot pastas adicionar "C:\Users\Ana\Documents\Puxibot"
+puxibot pastas adicionar "C:\Users\Ana\Documents\Contratos" --leitura
+puxibot pastas listar
+puxibot pastas remover "C:\Users\Ana\Documents\Contratos"
+```
+
+Ele grava as mesmas chaves do modo sandbox no `config.json`, que você também pode editar à mão:
+
+```json
+{
+  "sandbox": {
+    "extraWritable": ["~/Documents/Puxibot"],
+    "extraReadOnly": ["~/Documents/Contratos"]
+  }
+}
+```
+
+Quem aplica a regra é o Claude Code, não o Windows: ele recusa a leitura, a escrita e a busca fora dessas pastas. É uma proteção mais fraca que o sandbox do Linux, porque depende da CLI. Se você liberar uma pasta que contém chaves (`.ssh`, `.aws`...) ou a pasta do runner, esses caminhos continuam negados.
+
+O que ainda não funciona no Windows sem WSL:
+
+- Codex e Gemini CLI: são instalados pelo npm como `.cmd`, que o runner não inicia. Só o Claude Code.
+- Conectores que rodam um comando local (stdio, como `npx ...`) e o navegador do agente: não foram testados. Conectores por endereço (HTTP) não dependem do sistema.
+
+O login do Claude Code é copiado para o estado de cada agente antes do trabalho (no Linux é um link) e, se a CLI renovar o token, a cópia nova volta para `%USERPROFILE%\.claude`.
+
 ## Primeiros passos
 
 ### 1. Conferir o ambiente
@@ -147,7 +184,8 @@ Um conector (servidor MCP cadastrado em **Configurações › Conectores**) só 
 | `puxibot status` | Mostra hub, workspace, isolamento padrão e se o runner está rodando. |
 | `puxibot logout` | Remove este runner do hub e apaga o token local. |
 | `puxibot doctor` | Verifica CLIs, logins e isolamento. `--json` para saída em JSON. |
-| `puxibot service` | Imprime (sem instalar) uma unidade do systemd e um plist do launchd para manter o runner ligado. |
+| `puxibot whatsapp conectar --agente <handle>` | Vincula o seu WhatsApp por QR code para conversar com um agente (uso pessoal, cliente não oficial). Veja [conexoes.md](conexoes.md#whatsapp-pelo-seu-computador-qr-code). `desconectar` e `status` completam. |
+| `puxibot service` | Mantém o runner ligado. No Linux e no macOS imprime (sem instalar) uma unidade do systemd e um plist do launchd; no Windows, `--instalar` liga o runner junto com o computador e `--remover` desfaz. |
 | `puxibot mcp` | Servidor MCP das ferramentas do Puxibot. Você não roda isto: a CLI de IA o inicia durante cada trabalho. |
 
 `puxibot <comando> --help` mostra os detalhes de cada um.
@@ -235,18 +273,50 @@ Por isso, o que precisa durar tem de virar memória gravada. Isso acontece de do
 - o agente grava ou apaga por conta própria, com as ferramentas `lembrar` e `esquecer`;
 - **revisão automática**: depois de entregar cada resposta, o runner faz uma segunda chamada à CLI, curta e sem ferramentas, que lê o pedido, a resposta e as memórias atuais e decide o que guardar e o que já não vale (ficou errado, foi substituído, é repetição ou trata de algo que acabou).
 
-Limites da revisão automática, aplicados pelo hub:
+**Memória só nasce do que uma pessoa disse.** Cada memória nova, e cada remoção, precisa de um trecho literal de uma mensagem de pessoa naquela conversa. O hub confere o trecho no próprio banco:
+
+- na revisão automática, o que vem sem citação conferida é descartado;
+- com a ferramenta `lembrar`, o que vem sem citação conferida entra como **não confirmada**: o agente a trata como provável, e ela aparece marcada no perfil para alguém confirmar ou apagar.
+
+Assim, um texto malicioso numa página ou num e-mail que o agente leu não consegue plantar uma memória confirmada nem apagar uma existente.
+
+Outros limites da revisão automática, aplicados pelo hub:
 
 - no máximo 3 memórias novas e 3 apagadas por trabalho, cada uma com até 500 caracteres;
 - nunca apaga uma memória escrita por uma pessoa na interface, só as que vieram de agentes ou de revisões anteriores;
 - só roda se o agente tem permissão de escrita em memória;
-- o que entrou e o que saiu fica registrado no próprio trabalho ("Memória revisada"), e as memórias criadas assim aparecem como "extraída de conversa" no perfil do agente.
+- o que entrou e o que saiu fica registrado no próprio trabalho ("Memória revisada"), com a mensagem de onde veio.
+
+**Procedimentos aprendidos.** Na mesma chamada, depois de um trabalho pedido por uma pessoa e com pelo menos três usos de ferramenta, a revisão pode escrever o roteiro que o agente seguiu, para ele reutilizar. O roteiro fica só com aquele agente (no máximo 20, com até 3 mil caracteres cada), aparece marcado como "aprendido" e é recusado se trouxer frases que tentem virar permissão. Desliga-se por agente, no perfil, ou neste computador com `"skills": { "learn": false }`.
 
 Custo: com o Claude Code, cerca de mil tokens de entrada por trabalho, no modelo `haiku`, somados ao trabalho e ao orçamento do agente. A resposta não espera pela revisão.
 
 Hoje só o adaptador do Claude Code faz a revisão; com Codex e Gemini CLI ela não roda. Para desligar neste computador, ponha `"memory": { "auto": false }` no `config.json`; `"model"` troca o modelo usado.
 
-A revisão lê conteúdo que pode ser malicioso (uma mensagem colada, uma página da web resumida pelo agente). Ela não tem ferramentas e só consegue propor mudanças dentro dos limites acima, mas um texto feito para isso pode fazê-la guardar uma informação falsa. Confira as memórias de tempos em tempos no perfil de cada agente.
+## Conectores e checagem de ações
+
+Todo conector liberado para um agente chega à CLI por um intermediário do próprio runner (`puxibot mcp-proxy`). Antes de cada chamada ele pergunta ao hub se a ação pode rodar, registra o resultado e devolve a resposta do conector marcada como dado externo. Detalhes e limites em [confianca.md](confianca.md).
+
+- Uma ação que precisa de aprovação fica esperando por até 10 minutos. `"approvals": { "waitSeconds": 300 }` no `config.json` muda esse tempo.
+- Se o hub não responder, a chamada não é executada.
+- O segredo do conector vai para o intermediário numa variável de ambiente, dentro do isolamento. Um agente que use o terminal de propósito para chamar o serviço direto não é impedido.
+
+## Navegador
+
+Um agente pode usar um navegador próprio quando duas chaves estão ligadas: o responsável liga o navegador no perfil do agente, e você liga neste computador:
+
+```json
+{ "browser": { "enabled": true } }
+```
+
+O runner inicia o servidor MCP do Playwright (`npx -y @playwright/mcp@latest --headless --isolated`) atrás do mesmo intermediário dos conectores. `"command"` e `"args"` trocam o comando. Instale o navegador antes, uma vez: `npx playwright install chromium`.
+
+- Navegar e olhar rodam direto; clicar, digitar e enviar formulários passam pela checagem de ações.
+- Senhas vêm do cofre (Configurações › Cofre). O agente nunca as vê: o intermediário busca a senha no hub e a digita, só em página do mesmo site e só quando o trabalho roda no computador da dona do login.
+- No modo `sandbox`, o runner libera para leitura a pasta de navegadores do Playwright (`~/.cache/ms-playwright`) e põe o cache do `npx` na pasta do agente.
+- No modo `container` o navegador fica desligado, a não ser que você defina `browser.command` com um comando que exista na imagem.
+
+Testado com um Chromium de verdade numa página local, fora do isolamento e sem uma CLI de IA no comando. Dentro do `sandbox` e num site real ainda não foi testado: trate como experimental.
 
 ## Manter ligado
 
@@ -260,6 +330,16 @@ puxibot service --systemd
 ```
 
 No WSL2, o Linux só fica ligado enquanto o WSL estiver em execução no Windows. O plist do launchd para macOS (`puxibot service --launchd`) não foi testado.
+
+- No Windows sem WSL, depois do `puxibot login`:
+
+```powershell
+puxibot service --instalar
+```
+
+O comando liga o runner na hora e o registra para abrir toda vez que a pessoa entrar no Windows, sem pedir administrador. O runner fica numa janela minimizada chamada "Puxibot" na barra de tarefas: fechar a janela desliga os agentes até o próximo login. Se o runner cair, a janela o religa em 10 segundos. `puxibot service --remover` desfaz, e `puxibot service` sozinho mostra o script e o registro sem instalar nada.
+
+O que ele grava: o script `%USERPROFILE%\.puxibot\puxibot-runner.cmd` e o valor `Puxibot` em `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. O script aponta para o `node` e para a pasta do runner usados na instalação: se mudar um dos dois de lugar, rode `puxibot service --instalar` de novo. Testado no Windows 11 a instalação, a janela e a remoção; a abertura no login usa o mecanismo padrão do Windows e não foi testada reiniciando a sessão.
 
 ## Estado de cada CLI
 

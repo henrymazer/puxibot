@@ -15,6 +15,7 @@
  * da pasta de trabalho. Estado: GEMINI_CLI_HOME = ~/.puxibot/cli-state/gemini/<ws>/<agente>, com
  * as credenciais OAuth ligadas às da pessoa.
  */
+import { osIsolated } from "../isolation.js";
 import { randomUUID } from "node:crypto";
 import { promises as fs, existsSync, readFileSync } from "node:fs";
 import os from "node:os";
@@ -145,7 +146,7 @@ export const geminiAdapter: CliAdapter = {
       "stream-json",
       "--skip-trust",
       "--approval-mode",
-      isolation === "none" ? "auto_edit" : "yolo",
+      osIsolated(isolation) ? "yolo" : "auto_edit",
     ];
     if (input.model) args.push("-m", input.model);
     if (input.resumeSessionId) args.push("--resume", input.resumeSessionId);

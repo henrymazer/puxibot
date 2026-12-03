@@ -21,6 +21,11 @@
  *   - container: `"container": { "network": "<rede>" }` com uma rede do Docker/Podman
  *     que passe por um proxy com lista de endereços permitidos.
  *
+ * Modo `folders` (o do Windows, onde não há bubblewrap): não há isolamento do sistema. A CLI
+ * roda sem terminal e as regras de permissão dela limitam leitura e escrita à pasta de trabalho
+ * e às pastas de `sandbox.extraReadOnly` / `sandbox.extraWritable` (ver `folderAccess`). É uma
+ * barreira da CLI, mais fraca que o sandbox: vale o que a CLI aplicar.
+ *
  * Por que bubblewrap direto e não @anthropic-ai/sandbox-runtime: avaliamos o pacote
  * (0.0.83). Ele envolve comandos arbitrários, mas no Linux exige `socat` mesmo com
  * rede liberada (falha no initialize sem ele) e só oferece rede por proxy com lista
@@ -144,7 +149,7 @@ export async function detectIsolation(cfg: RunnerConfig = {}): Promise<Isolation
     sandbox.path = se ? path.resolve(se) : null;
     sandbox.detail = se ? "Seatbelt (sandbox-exec) — caminho do macOS não testado" : "sandbox-exec não encontrado";
   } else {
-    sandbox.detail = "sandbox do sistema indisponível nesta plataforma (no Windows, use o WSL2)";
+    sandbox.detail = "sandbox do sistema indisponível no Windows (o modo aqui é `folders`: sem terminal, só as pastas liberadas)";
   }
 
   const container: IsolationStatus["container"] = { available: false, runtime: null, detail: "" };
@@ -176,6 +181,8 @@ export async function detectIsolation(cfg: RunnerConfig = {}): Promise<Isolation
 export async function isolate(req: IsolationRequest, cfg: RunnerConfig, log: Logger, status?: IsolationStatus): Promise<IsolatedCommand> {
   switch (req.mode) {
     case "none":
+    // `folders`: quem limita as pastas é a própria CLI, com as regras que o adaptador passou.
+    case "folders":
       return { command: req.command, args: req.args, env: req.env, cwd: req.workdir };
     case "sandbox": {
       const tool = status?.sandbox.path ?? hostExecutable(process.platform === "darwin" ? "sandbox-exec" : "bwrap");
@@ -219,20 +226,81 @@ const EXTERNAL_FS = /^(9p|drvfs|cifs|smb3?|nfs4?|virtiofs|fuseblk|vfat|exfat|msd
 
 export function expandHome(p: string): string {
   if (p === "~") return os.homedir();
-  if (p.startsWith("~/")) return path.join(os.homedir(), p.slice(2));
+  if (p.startsWith("~/") || p.startsWith("~\\")) return path.join(os.homedir(), p.slice(2));
   return p;
 }
 
 function within(p: string, dir: string): boolean {
-  return p === dir || p.startsWith(dir.endsWith("/") ? dir : dir + "/");
+  return p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
 }
 
-function realOrResolved(p: string): string {
+/** Caminho real. No Windows, com o nome longo (`HENRYM~1` vira `Henry Mazer`): a CLI recusa nomes curtos. */
+export function realOrResolved(p: string): string {
   try {
-    return realpathSync(p);
+    return realpathSync.native(p);
   } catch {
     return path.resolve(p);
   }
+}
+
+// ---------- Modo `folders` ----------
+export interface FolderAccess {
+  /** Pastas que a pessoa liberou com escrita (além da pasta de trabalho do agente). */
+  writable: string[];
+  /** Pastas que a pessoa liberou só para leitura. */
+  readOnly: string[];
+  /** Chaves e o token do runner dentro de uma pasta liberada: continuam negados. */
+  denied: string[];
+}
+
+/** No Windows os caminhos não diferenciam maiúsculas. */
+function sameCase(p: string): string {
+  return process.platform === "win32" ? p.toLowerCase() : p;
+}
+
+function withinFolded(p: string, dir: string): boolean {
+  return within(sameCase(p), sameCase(dir));
+}
+
+/**
+ * O que o agente alcança no modo `folders`, além da própria pasta de trabalho: as pastas de
+ * `sandbox.extraWritable` (escrita) e `sandbox.extraReadOnly` (leitura). Pastas que não existem
+ * ficam de fora. Se uma pasta liberada contiver chaves (~/.ssh, ~/.aws...) ou a pasta do runner
+ * (token, estado das CLIs), esses caminhos saem em `denied`.
+ */
+export function folderAccess(cfg: RunnerConfig, workdir: string): FolderAccess {
+  const real = (list: string[] | undefined) => uniq((list ?? []).map(expandHome).map(realOrResolved)).filter(isDir);
+  const work = realOrResolved(workdir);
+  const writable = real(cfg.sandbox?.extraWritable).filter((p) => !withinFolded(p, work));
+  const readOnly = real(cfg.sandbox?.extraReadOnly).filter((p) => !withinFolded(p, work) && !writable.some((w) => withinFolded(p, w)));
+  const open = [...writable, ...readOnly];
+  const tbHome = realOrResolved(puxibotHome());
+  // A pasta de trabalho fica dentro da pasta do runner: nega o resto dela, não ela inteira.
+  const runnerPrivate = ["token", "config.json", "sessions.json", "runner.pid", "cli-state", "run", "whatsapp"].map((n) => path.join(tbHome, n));
+  const secrets = uniq([...defaultHiddenPaths().filter((p) => path.isAbsolute(p)), ...(cfg.sandbox?.hidePaths ?? []).map(expandHome), ...runnerPrivate].map(realOrResolved));
+  const denied = secrets.filter((s) => exists(s) && !withinFolded(work, s) && open.some((d) => withinFolded(s, d)));
+  // `workspaces` contém a pasta de trabalho deste agente: nega as dos outros agentes, uma a uma.
+  const workspaces = path.join(tbHome, "workspaces");
+  if (open.some((d) => withinFolded(workspaces, d))) denied.push(...siblingAgentDirs(workspaces, work));
+  return { writable, readOnly, denied: uniq(denied) };
+}
+
+/** Pastas de trabalho dos outros agentes (`workspaces/<ws>/agents/<agente>`). */
+function siblingAgentDirs(workspaces: string, work: string): string[] {
+  const out: string[] = [];
+  const list = (d: string): string[] => {
+    try {
+      return readdirSync(d).map((n) => path.join(d, n));
+    } catch {
+      return [];
+    }
+  };
+  for (const ws of list(workspaces)) {
+    for (const agent of list(path.join(ws, "agents"))) {
+      if (!withinFolded(work, agent)) out.push(agent);
+    }
+  }
+  return out;
 }
 
 /**
@@ -618,7 +686,20 @@ async function container(req: IsolationRequest, cfg: RunnerConfig, runtime: "doc
   };
 }
 
+/** O modo tem isolamento do sistema operacional (o agente pode ter terminal e agir sem pedir permissão). */
+export function osIsolated(mode: IsolationMode): boolean {
+  return mode === "sandbox" || mode === "container";
+}
+
+/** Modo usado quando a pessoa não escolheu um. */
+export function defaultIsolation(platform: NodeJS.Platform = process.platform): IsolationMode {
+  return platform === "win32" ? "folders" : "sandbox";
+}
+
 export function isolationWarning(mode: IsolationMode): string | null {
+  if (mode === "folders") {
+    return "Modo pastas: os agentes rodam sem terminal e só leem e gravam na própria pasta de trabalho e nas pastas que você liberou. Quem aplica isso é a CLI de IA, não o sistema: é uma proteção mais fraca que o sandbox do Linux.";
+  }
   if (mode === "none") {
     return "ATENÇÃO: isolamento desligado (--isolation none). Os agentes rodam com o seu usuário e podem ler e alterar qualquer arquivo que você pode. Use só para testes; prefira `sandbox` ou `container`.";
   }

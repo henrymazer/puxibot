@@ -1,10 +1,16 @@
 /**
- * `puxibot service`: só imprime arquivos para manter o runner ligado (systemd de usuário
- * no Linux/WSL2, launchd no macOS). Não instala nada nem executa comandos.
+ * `puxibot service`: mantém o runner ligado.
+ *
+ * No Linux/WSL2 e no macOS só imprime os arquivos (systemd de usuário, launchd), sem instalar nada.
+ * No Windows, `--instalar` grava um script em `~/.puxibot` e o registra para abrir quando a pessoa
+ * entra no Windows (chave Run do usuário, sem administrador). O runner fica numa janela minimizada,
+ * à vista: programa escondido sem assinatura é o que os antivírus apagam.
  */
 import os from "node:os";
 import path from "node:path";
-import { realpathSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { loadToken, paths } from "./config.js";
 import { distBundle } from "./self.js";
 
 export interface ServiceFiles {
@@ -97,4 +103,106 @@ export function serviceFiles(env: NodeJS.ProcessEnv = process.env): ServiceFiles
     launchdPath: "~/Library/LaunchAgents/dev.puxibot.runner.plist",
     command,
   };
+}
+
+// ---------- Windows ----------
+const RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const RUN_VALUE = "Puxibot";
+
+/** Em arquivo .cmd, `%` abre variável: dobrar deixa o caminho literal. */
+function cmdLiteral(s: string): string {
+  if (/["\r\n]/.test(s)) throw new Error(`caminho inválido para o serviço: ${s}`);
+  return s.replace(/%/g, "%%");
+}
+
+export interface WindowsService {
+  /** Script que liga o runner e o religa se ele cair. */
+  script: string;
+  scriptPath: string;
+  /** Valor gravado na chave Run: abre o script numa janela minimizada. */
+  runCommand: string;
+}
+
+export function windowsService(
+  command: string[] = [process.execPath, cliPath(), "start"],
+  home: string = paths.home(),
+  env: NodeJS.ProcessEnv = process.env,
+): WindowsService {
+  const scriptPath = path.win32.join(home, "puxibot-runner.cmd");
+  const lines = [
+    "@echo off",
+    "rem Gerado por `puxibot service --instalar`. Para desligar: puxibot service --remover",
+    "chcp 65001 >nul",
+    "title Puxibot - agentes ligados (minimize, nao feche)",
+    ...(env.PUXIBOT_HOME ? [`set "PUXIBOT_HOME=${cmdLiteral(path.win32.resolve(env.PUXIBOT_HOME))}"`] : []),
+    ":ligar",
+    command.map((c) => `"${cmdLiteral(c)}"`).join(" "),
+    "if %ERRORLEVEL% EQU 0 goto fim",
+    "if %ERRORLEVEL% EQU 2 goto recusado",
+    "echo.",
+    "echo O Puxibot parou (codigo %ERRORLEVEL%). Ligando de novo em 10 segundos...",
+    "timeout /t 10 /nobreak >nul",
+    "goto ligar",
+    ":recusado",
+    "echo.",
+    "echo O Puxibot do time recusou este computador. Rode: puxibot login",
+    "pause",
+    ":fim",
+    "",
+  ];
+  return {
+    script: lines.join("\r\n"),
+    scriptPath,
+    runCommand: `cmd.exe /c start "Puxibot" /min "${scriptPath}"`,
+  };
+}
+
+function runnerAlive(): boolean {
+  try {
+    const pid = Number(readFileSync(paths.pid(), "utf8").trim());
+    if (!pid) return false;
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function requireWindows(): void {
+  if (process.platform !== "win32") {
+    throw new Error("--instalar e --remover são só para o Windows; no Linux e no macOS, `puxibot service` mostra o arquivo e os comandos");
+  }
+}
+
+/** Grava o script, registra o início com o Windows e liga o runner agora (se já não estiver ligado). */
+export function installWindowsService(): { scriptPath: string; started: boolean } {
+  requireWindows();
+  // Sem pareamento o `start` sai na hora, e a janela ficaria tentando para sempre.
+  if (!loadToken()) throw new Error("este computador ainda não está ligado ao time; rode `puxibot login <url-do-hub>` antes");
+  const s = windowsService();
+  mkdirSync(path.dirname(s.scriptPath), { recursive: true });
+  writeFileSync(s.scriptPath, s.script, "utf8");
+  execFileSync("reg.exe", ["add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", s.runCommand, "/f"], { stdio: "ignore", windowsHide: true });
+  if (runnerAlive()) return { scriptPath: s.scriptPath, started: false };
+  spawn("cmd.exe", ["/c", "start", '"Puxibot"', "/min", `"${s.scriptPath}"`], {
+    detached: true,
+    stdio: "ignore",
+    windowsVerbatimArguments: true,
+  }).unref();
+  return { scriptPath: s.scriptPath, started: true };
+}
+
+/** Desfaz o `--instalar`. Não para um runner que já esteja ligado. */
+export function removeWindowsService(): { removed: boolean } {
+  requireWindows();
+  const s = windowsService();
+  let removed = existsSync(s.scriptPath);
+  try {
+    execFileSync("reg.exe", ["delete", RUN_KEY, "/v", RUN_VALUE, "/f"], { stdio: "ignore", windowsHide: true });
+    removed = true;
+  } catch {
+    /* o valor não existia */
+  }
+  rmSync(s.scriptPath, { force: true });
+  return { removed };
 }

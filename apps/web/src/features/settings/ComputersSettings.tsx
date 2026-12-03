@@ -17,6 +17,7 @@ const PLATFORM: Record<string, string> = { darwin: "macOS", linux: "Linux", win3
 const ISOLATION: Record<string, { label: string; text: string; warn?: boolean }> = {
   sandbox: { label: "Sandbox do sistema", text: "O agente só alcança a própria pasta de trabalho e as pastas que você liberar. A rede continua liberada." },
   container: { label: "Container", text: "Cada execução roda num container limpo, que para ao terminar. Isolamento mais forte." },
+  folders: { label: "Pastas liberadas", text: "O agente não tem terminal e só lê e grava na própria pasta de trabalho e nas pastas que você liberar. Quem aplica a regra é a CLI de IA, não o sistema: é mais fraco que o sandbox." },
   none: { label: "Sem isolamento", text: "O agente tem acesso ao computador como a pessoa logada. Use só se souber o que está fazendo.", warn: true },
 };
 

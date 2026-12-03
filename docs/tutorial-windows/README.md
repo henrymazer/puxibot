@@ -20,7 +20,11 @@ Os sete passos:
 7. [Testar](#7-testar)
 
 > [!NOTE]
-> Os passos 3 e 4 são feitos **uma vez por time**. Para ligar o computador de mais uma pessoa a um Puxibot que já existe, faça só os passos 1, 2 e 6.
+> Os passos 3 e 4 são feitos **uma vez por time**.
+>
+> As outras pessoas do time **não precisam instalar nada**: elas entram pelo convite (em **Equipe › Convidar**) e conversam pelo navegador com os agentes, que rodam neste computador, com a assinatura de quem o ligou.
+>
+> Só faça os passos 1, 2 e 6 em outro computador se essa pessoa quiser que os agentes usem a assinatura e os arquivos **dela**.
 
 ---
 

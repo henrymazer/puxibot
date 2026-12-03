@@ -5,7 +5,7 @@ import { RUNNER_PROTOCOL_VERSION, type IsolationMode } from "@puxibot/shared";
 import { detectClis } from "./adapters/index.js";
 import { ensureHome, loadConfig, loadToken, paths, updateConfig, type RunnerConfig } from "./config.js";
 import { HubConnection } from "./connection.js";
-import { detectIsolation, isolationWarning } from "./isolation.js";
+import { defaultIsolation, detectIsolation, isolationWarning } from "./isolation.js";
 import { JobManager } from "./jobs.js";
 import { createLogger, type Logger } from "./log.js";
 import type { WhatsAppBridge } from "./whatsapp/bridge.js";
@@ -48,9 +48,9 @@ export async function startRunner(opts: StartOptions = {}): Promise<RunningRunne
   const capacity = Math.max(1, opts.capacity ?? cfg.capacity ?? 1);
 
   const [clis, iso] = await Promise.all([detectClis(cfg), detectIsolation(cfg)]);
-  let isolation: IsolationMode = opts.isolation ?? cfg.isolation ?? "sandbox";
+  const isolation: IsolationMode = opts.isolation ?? cfg.isolation ?? defaultIsolation();
   if (isolation === "sandbox" && !iso.sandbox.available) {
-    throw new Error(`isolamento sandbox indisponível: ${iso.sandbox.detail}. Use --isolation container ou --isolation none.`);
+    throw new Error(`isolamento sandbox indisponível: ${iso.sandbox.detail}. Use --isolation container, --isolation folders ou --isolation none.`);
   }
   if (isolation === "container" && !iso.container.available) {
     throw new Error(`isolamento container indisponível: ${iso.container.detail}.`);

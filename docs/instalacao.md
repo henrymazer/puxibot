@@ -20,10 +20,10 @@ Quem publica o hub (uma pessoa):
 
 Cada pessoa que vai rodar um runner:
 
-- Linux ou Windows com WSL2 (macOS não foi testado);
+- Linux, Windows com WSL2 ou Windows direto, só com o Claude Code e sem terminal para os agentes (veja [runner.md](runner.md#windows-sem-wsl)); macOS não foi testado;
 - Node.js 22 ou mais novo (e o git, se for instalar o runner a partir do repositório);
 - uma CLI de IA instalada e com login feito: Claude Code (testado), Codex ou Gemini CLI (não testados);
-- para o isolamento: bubblewrap no Linux/WSL2 (`sudo apt install bubblewrap` no Ubuntu), ou Docker ou Podman para o modo container.
+- para o isolamento (não se aplica ao Windows direto): bubblewrap no Linux/WSL2 (`sudo apt install bubblewrap` no Ubuntu), ou Docker ou Podman para o modo container.
 
 ## 2. Publicar o hub
 

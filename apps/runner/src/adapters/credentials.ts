@@ -13,7 +13,7 @@
 import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { safeMkdir, safeReadRegularFile, safeRemove, safeSymlink } from "../safefs.js";
+import { safeMkdir, safeReadRegularFile, safeRemove, safeSymlink, safeWriteFile } from "../safefs.js";
 
 export interface CredentialLinkOptions {
   /** Pasta de estado do agente (raiz para as operações seguras). */
@@ -40,9 +40,39 @@ function readJson(file: string): unknown {
   }
 }
 
+/**
+ * Windows: criar link simbólico exige privilégio, então o login é copiado para o estado do
+ * agente antes do job. Depois do job (`copyBack`), se a CLI renovou o token, a cópia mais nova
+ * e válida volta para o login da pessoa. Com mais de um job ao mesmo tempo, cada um renova a
+ * própria cópia; o que perder a corrida falha por login e o trabalho seguinte pega a cópia nova.
+ */
+async function syncCredentialCopy(o: CredentialLinkOptions): Promise<CredentialSyncResult> {
+  let result: CredentialSyncResult = "linked";
+  if (o.copyBack) {
+    const raw = await safeReadRegularFile(o.stateRoot, o.stateFile);
+    let json: unknown = null;
+    try {
+      json = raw ? JSON.parse(raw.toString("utf8")) : null;
+    } catch {
+      json = null;
+    }
+    const user = existsSync(o.userFile) ? readJson(o.userFile) : null;
+    if (raw && json !== null && o.validate(json) && (o.newer ? o.newer(json, user) : JSON.stringify(json) !== JSON.stringify(user))) {
+      const tmp = `${o.userFile}.puxibot.${process.pid}.tmp`;
+      await fs.writeFile(tmp, raw, { mode: 0o600 });
+      await fs.rename(tmp, o.userFile);
+      result = "copied";
+    }
+  }
+  if (existsSync(o.userFile)) await safeWriteFile(o.stateRoot, o.stateFile, await fs.readFile(o.userFile));
+  else await safeRemove(o.stateRoot, o.stateFile);
+  return result;
+}
+
 export async function syncCredentialLink(o: CredentialLinkOptions): Promise<CredentialSyncResult> {
   await fs.mkdir(o.stateRoot, { recursive: true, mode: 0o700 });
   await safeMkdir(o.stateRoot, path.dirname(o.stateFile));
+  if (process.platform === "win32") return syncCredentialCopy(o);
   let st: ReturnType<typeof lstatSync> | null = null;
   try {
     st = lstatSync(o.stateFile);

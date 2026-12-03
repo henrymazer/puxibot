@@ -19,7 +19,7 @@ import { ADAPTERS, CLI_ORDER, binPathFor } from "./adapters/index.js";
 import type { AdapterResult, CliAdapter, CliStatus } from "./adapters/types.js";
 import { paths, SessionStore, type RunnerConfig } from "./config.js";
 import { filterConnectorEnv, type RunnerConnector } from "./adapters/types.js";
-import { ensureImage, hostExecutable, isLocalUrl, isolate, rejectedExecutables, type IsolationStatus } from "./isolation.js";
+import { ensureImage, folderAccess, hostExecutable, isLocalUrl, isolate, osIsolated, realOrResolved, rejectedExecutables, type IsolationStatus } from "./isolation.js";
 import type { Logger } from "./log.js";
 import { buildMemoryReviewPrompt, fetchCurrentMemories, parseMemoryReview, sendLearnedSkill, sendMemoryReview, shouldLearnSkill } from "./memory.js";
 import { childEnv, cleanEnv, spawnGroup, type RunningProcess } from "./proc.js";
@@ -273,7 +273,7 @@ export class JobManager {
       return null;
     }
     // Dentro do isolamento do runner o sandbox próprio do Chromium não sobe; o isolamento é o do runner.
-    const args = cfg.args ?? ["-y", "@playwright/mcp@latest", "--headless", "--isolated", ...(this.opts.isolation === "none" ? [] : ["--no-sandbox"])];
+    const args = cfg.args ?? ["-y", "@playwright/mcp@latest", "--headless", "--isolated", ...(osIsolated(this.opts.isolation) ? ["--no-sandbox"] : [])];
     return {
       id: BROWSER_TOOL,
       name: "Navegador",
@@ -295,7 +295,8 @@ export class JobManager {
     const a = job.assignment;
     const log = this.opts.logger;
     const adapter = this.adapters[job.cli];
-    const workdir = await ensureAgentDir(a);
+    // Caminho real: no Windows a CLI recusa nomes curtos (`HENRYM~1`).
+    const workdir = realOrResolved(await ensureAgentDir(a));
     const runDir = paths.runDir(a.jobId);
     await fs.mkdir(runDir, { recursive: true, mode: 0o700 });
     const timer = setTimeout(() => {
@@ -411,7 +412,10 @@ export class JobManager {
   ): Promise<AdapterResult | null> {
     const log = this.opts.logger;
     const mode = this.opts.isolation;
-    const binPath = binPathFor(job.cli, this.opts.config);
+    // O caminho achado na detecção (pode estar fora do PATH, como no Windows).
+    // Um caminho escolhido pela pessoa (variável ou config.json) vale primeiro.
+    const named = binPathFor(job.cli, this.opts.config);
+    const binPath = named !== adapter.binName ? named : (this.opts.clis.find((c) => c.cli === job.cli)?.path ?? named);
     // Sem isolamento, a CLI roda como a pessoa e recebe o ambiente do terminal (só sem as
     // variáveis de sessão). Isolada, recebe só uma lista curta (proc.ts), mais o que o
     // adaptador declara e o que a pessoa liberou em `env.pass`.
@@ -428,16 +432,18 @@ export class JobManager {
       PUXIBOT_AGENT_KIND: a.agent.systemKind ?? "",
       PUXIBOT_CHANNEL_ID: a.channel?.id ?? "",
     };
+    const folders = mode === "folders" ? folderAccess(this.opts.config, workdir) : undefined;
     const prepared = await adapter.prepare({
       assignment: a,
       workdir,
       runDir,
-      systemPrompt: utility ? utility.system : buildSystemPrompt(a, workdir, skills, adapter.skillsDir),
+      systemPrompt: utility ? utility.system : buildSystemPrompt(a, workdir, skills, adapter.skillsDir, folders),
       userPrompt: utility ? utility.user : buildUserPrompt(a, { contextSince: resumeSessionId ? contextSince : null }),
       model: utility ? utility.model : job.model,
       resumeSessionId,
       utility: !!utility,
       isolation: mode,
+      folders,
       mcp: { command: mcp.command, args: [...mcp.args, "mcp"] },
       mcpProxy: { command: mcp.command, args: [...mcp.args, "mcp-proxy"] },
       mcpExec: { command: mcp.command, args: [...mcp.args, "mcp-exec"] },

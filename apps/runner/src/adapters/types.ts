@@ -3,6 +3,7 @@
  * CLI em modo não interativo, entregar as instruções, registrar o servidor MCP
  * do Puxibot, ler a saída em streaming e retomar sessões.
  */
+import type { FolderAccess } from "../isolation.js";
 import type { Cli, IsolationMode, JobAssignment, JobErrorCode } from "@puxibot/shared";
 
 export interface CliStatus {
@@ -42,6 +43,8 @@ export interface PrepareInput {
   model: string | null;
   resumeSessionId: string | null;
   isolation: IsolationMode;
+  /** Modo `folders`: pastas que a pessoa liberou além da pasta de trabalho. */
+  folders?: FolderAccess;
   mcp: McpLaunch;
   /** Como iniciar o `puxibot mcp-proxy` (intermediário entre a CLI e cada conector). */
   mcpProxy: McpLaunch;

@@ -4,7 +4,7 @@ O runner é o programa que executa os agentes do seu time no seu computador. Ele
 
 ## Requisitos
 
-- Linux, ou Windows com WSL2 (rode tudo dentro do WSL2). macOS está escrito, mas não foi testado.
+- Linux, Windows com WSL2 (rode tudo dentro do WSL2) ou Windows direto, sem WSL (veja [Windows sem WSL](#windows-sem-wsl)). macOS está escrito, mas não foi testado.
 - Node.js 22 ou mais novo e o git.
 - Pelo menos uma CLI de IA instalada e com login feito:
   - Claude Code: rode `claude` e entre com sua conta;
@@ -93,6 +93,43 @@ O `npm link` deixa o comando `puxibot` disponível no terminal (`puxibot --versi
 
 Para atualizar, na pasta do repositório: `git pull`, `npm install` e `npm run build -w @puxibot/runner`. Reinicie o `puxibot start` depois.
 
+## Windows sem WSL
+
+O runner roda direto no Windows (testado no Windows 11 com o Claude Code 2.1.333 instalado pelo instalador nativo). Lá não existe o sandbox do sistema, então o modo padrão é o `folders`:
+
+- o agente fica sem terminal (nem Bash nem PowerShell);
+- ele só lê e grava na própria pasta de trabalho (`%USERPROFILE%\.puxibot\workspaces\...`) e nas pastas que você liberar;
+- as instruções do agente dizem quais são essas pastas.
+
+Para liberar pastas, use o comando `puxibot pastas` (reinicie o `puxibot start` depois):
+
+```powershell
+puxibot pastas adicionar "C:\Users\Ana\Documents\Puxibot"
+puxibot pastas adicionar "C:\Users\Ana\Documents\Contratos" --leitura
+puxibot pastas listar
+puxibot pastas remover "C:\Users\Ana\Documents\Contratos"
+```
+
+Ele grava as mesmas chaves do modo sandbox no `config.json`, que você também pode editar à mão:
+
+```json
+{
+  "sandbox": {
+    "extraWritable": ["~/Documents/Puxibot"],
+    "extraReadOnly": ["~/Documents/Contratos"]
+  }
+}
+```
+
+Quem aplica a regra é o Claude Code, não o Windows: ele recusa a leitura, a escrita e a busca fora dessas pastas. É uma proteção mais fraca que o sandbox do Linux, porque depende da CLI. Se você liberar uma pasta que contém chaves (`.ssh`, `.aws`...) ou a pasta do runner, esses caminhos continuam negados.
+
+O que ainda não funciona no Windows sem WSL:
+
+- Codex e Gemini CLI: são instalados pelo npm como `.cmd`, que o runner não inicia. Só o Claude Code.
+- Conectores que rodam um comando local (stdio, como `npx ...`) e o navegador do agente: não foram testados. Conectores por endereço (HTTP) não dependem do sistema.
+
+O login do Claude Code é copiado para o estado de cada agente antes do trabalho (no Linux é um link) e, se a CLI renovar o token, a cópia nova volta para `%USERPROFILE%\.claude`.
+
 ## Primeiros passos
 
 ### 1. Conferir o ambiente
@@ -148,7 +185,7 @@ Um conector (servidor MCP cadastrado em **Configurações › Conectores**) só 
 | `puxibot logout` | Remove este runner do hub e apaga o token local. |
 | `puxibot doctor` | Verifica CLIs, logins e isolamento. `--json` para saída em JSON. |
 | `puxibot whatsapp conectar --agente <handle>` | Vincula o seu WhatsApp por QR code para conversar com um agente (uso pessoal, cliente não oficial). Veja [conexoes.md](conexoes.md#whatsapp-pelo-seu-computador-qr-code). `desconectar` e `status` completam. |
-| `puxibot service` | Imprime (sem instalar) uma unidade do systemd e um plist do launchd para manter o runner ligado. |
+| `puxibot service` | Mantém o runner ligado. No Linux e no macOS imprime (sem instalar) uma unidade do systemd e um plist do launchd; no Windows, `--instalar` liga o runner junto com o computador e `--remover` desfaz. |
 | `puxibot mcp` | Servidor MCP das ferramentas do Puxibot. Você não roda isto: a CLI de IA o inicia durante cada trabalho. |
 
 `puxibot <comando> --help` mostra os detalhes de cada um.
@@ -293,6 +330,16 @@ puxibot service --systemd
 ```
 
 No WSL2, o Linux só fica ligado enquanto o WSL estiver em execução no Windows. O plist do launchd para macOS (`puxibot service --launchd`) não foi testado.
+
+- No Windows sem WSL, depois do `puxibot login`:
+
+```powershell
+puxibot service --instalar
+```
+
+O comando liga o runner na hora e o registra para abrir toda vez que a pessoa entrar no Windows, sem pedir administrador. O runner fica numa janela minimizada chamada "Puxibot" na barra de tarefas: fechar a janela desliga os agentes até o próximo login. Se o runner cair, a janela o religa em 10 segundos. `puxibot service --remover` desfaz, e `puxibot service` sozinho mostra o script e o registro sem instalar nada.
+
+O que ele grava: o script `%USERPROFILE%\.puxibot\puxibot-runner.cmd` e o valor `Puxibot` em `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. O script aponta para o `node` e para a pasta do runner usados na instalação: se mudar um dos dois de lugar, rode `puxibot service --instalar` de novo. Testado no Windows 11 a instalação, a janela e a remoção; a abertura no login usa o mecanismo padrão do Windows e não foi testada reiniciando a sessão.
 
 ## Estado de cada CLI
 

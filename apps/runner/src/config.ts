@@ -28,6 +28,7 @@ export interface RunnerConfig {
   models?: Partial<Record<Cli, string>>;
   /** Caminho do executável de cada CLI (padrão: procurar no PATH). */
   cliPaths?: Partial<Record<Cli, string>>;
+  /** Pastas: valem no modo `sandbox` e no modo `folders` (o do Windows). */
   sandbox?: {
     /**
      * Pastas ou arquivos escondidos além do padrão (a pasta pessoal, /home, /root, /mnt,

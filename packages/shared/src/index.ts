@@ -18,7 +18,12 @@ export type Role = (typeof ROLES)[number];
 export const CLIS = ["claude", "codex", "gemini"] as const;
 export type Cli = (typeof CLIS)[number];
 
-export const ISOLATION_MODES = ["sandbox", "container", "none"] as const;
+/**
+ * `folders`: sem isolamento do sistema operacional (é o modo do Windows). A CLI de IA roda sem
+ * terminal e as regras de permissão dela limitam leitura e escrita à pasta de trabalho do agente e
+ * às pastas que a pessoa liberou.
+ */
+export const ISOLATION_MODES = ["sandbox", "container", "folders", "none"] as const;
 export type IsolationMode = (typeof ISOLATION_MODES)[number];
 
 export const TASK_STATUSES = ["todo", "doing", "review", "done"] as const;

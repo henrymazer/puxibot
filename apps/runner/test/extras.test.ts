@@ -18,7 +18,7 @@ const { connectorServer } = await import("../src/adapters/types.js");
 const { claudeAdapter } = await import("../src/adapters/claude.js");
 const { saveConfig, saveToken, loadConfig, loadToken, paths } = await import("../src/config.js");
 const { logout } = await import("../src/logout.js");
-const { serviceFiles } = await import("../src/service.js");
+const { serviceFiles, windowsService } = await import("../src/service.js");
 
 /** Conector falso: uma ferramenta de leitura (marcada), uma de escrita e uma sem marca. */
 async function fakeConnector(calls: string[]): Promise<Client> {
@@ -187,5 +187,17 @@ describe("puxibot service", () => {
     expect(f.systemd).toContain("Environment=PUXIBOT_HOME=/srv/tb");
     expect(f.launchd).toContain("<string>start</string>");
     expect(f.launchd).toContain("<key>PUXIBOT_HOME</key><string>/srv/tb</string>");
+  });
+
+  it("no Windows, gera um script que religa o runner e o comando de início com o Windows", () => {
+    const w = windowsService(["C:\\Program Files\\nodejs\\node.exe", "C:\\Users\\Ana 100%\\puxibot\\cli.js", "start"], "C:\\Users\\Ana\\.puxibot", {});
+    expect(w.scriptPath).toBe("C:\\Users\\Ana\\.puxibot\\puxibot-runner.cmd");
+    expect(w.script).toContain('"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\Ana 100%%\\puxibot\\cli.js" "start"');
+    expect(w.script).toContain("if %ERRORLEVEL% EQU 2 goto recusado");
+    expect(w.script).toContain("goto ligar");
+    expect(w.script.split("\r\n").length).toBeGreaterThan(10);
+    expect(w.script).not.toContain("PUXIBOT_HOME");
+    expect(w.runCommand).toBe('cmd.exe /c start "Puxibot" /min "C:\\Users\\Ana\\.puxibot\\puxibot-runner.cmd"');
+    expect(windowsService(["node", "cli.js"], "C:\\x", { PUXIBOT_HOME: "D:\\tb" }).script).toContain('set "PUXIBOT_HOME=D:\\tb"');
   });
 });

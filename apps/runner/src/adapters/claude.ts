@@ -20,6 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import type { JobErrorCode } from "@puxibot/shared";
 import { paths } from "../config.js";
+import { osIsolated, type FolderAccess } from "../isolation.js";
 import { run } from "../proc.js";
 import { isClaudeCredentials, syncCredentialLink, type CredentialSyncResult } from "./credentials.js";
 import {
@@ -133,8 +134,10 @@ export const claudeAdapter: CliAdapter = {
           reason: needsRefresh ? "token de acesso vence durante o job; a CLI precisa gravar o token renovado" : undefined,
         });
       }
+      // No Windows o login é uma cópia (ver credentials.ts): a renovada sempre volta para a pessoa.
+      const copyBack = needsRefresh || process.platform === "win32";
       afterRun = async () => {
-        await syncClaudeCredentials(stateDir, userClaudeDir(), needsRefresh);
+        await syncClaudeCredentials(stateDir, userClaudeDir(), copyBack);
       };
     } else {
       // NÃO TESTADO: macOS usa ~/.claude e o Keychain.
@@ -171,12 +174,14 @@ export const claudeAdapter: CliAdapter = {
     const mcpFile = path.join(runDir, utility ? "utility-mcp.json" : "mcp.json");
     await fs.writeFile(mcpFile, JSON.stringify({ mcpServers: servers }, null, 2), { mode: 0o600 });
 
-    const isolated = isolation !== "none";
+    const isolated = osIsolated(isolation);
+    const folders = isolation === "folders" && !utility ? input.folders : undefined;
     const settings = {
       // O isolamento é do runner; o sandbox próprio do Claude Code ficaria aninhado.
       sandbox: { enabled: false },
       // Sem hooks nem atualização automática dentro de um job.
       disableAllHooks: true,
+      ...(folders ? { permissions: folderPermissions(folders) } : {}),
     };
 
     const args = [
@@ -186,7 +191,7 @@ export const claudeAdapter: CliAdapter = {
       // busca (uma ida a mais). Medido com haiku: um trabalho com uma ferramenta caiu de ~69 mil
       // para ~33 mil tokens de entrada.
       "--tools",
-      utility ? "" : claudeTools().join(","),
+      utility ? "" : claudeTools().filter((t) => isolated || !SHELL_TOOLS.includes(t)).join(","),
       "--output-format",
       "stream-json",
       "--verbose",
@@ -208,7 +213,9 @@ export const claudeAdapter: CliAdapter = {
     } else {
       // Sem isolamento: só edições na pasta de trabalho e as ferramentas MCP liberadas;
       // nada de shell.
-      args.push("--permission-mode", "acceptEdits", "--allowedTools", allowedMcp.join(","), "--disallowedTools", "Bash");
+      // No modo `folders` a pesquisa na web fica liberada, como nos modos isolados.
+      const allowed = isolation === "folders" ? [...allowedMcp, "WebSearch", "WebFetch"] : allowedMcp;
+      args.push("--permission-mode", "acceptEdits", "--allowedTools", allowed.join(","), "--disallowedTools", SHELL_TOOLS.join(","));
     }
     if (input.model) args.push("--model", input.model);
     if (input.resumeSessionId && !utility) args.push("--resume", input.resumeSessionId);
@@ -232,6 +239,34 @@ export const claudeAdapter: CliAdapter = {
 
 /** Ferramentas nativas do Claude Code liberadas aos agentes (as do Puxibot e dos conectores vêm por MCP). */
 export const CLAUDE_DEFAULT_TOOLS = ["Read", "Write", "Edit", "Bash", "Glob", "Grep", "WebSearch", "WebFetch"];
+
+/** Ferramentas de terminal: só existem para o agente dentro do isolamento do sistema. */
+const SHELL_TOOLS = ["Bash", "PowerShell"];
+
+/**
+ * Caminho no formato das regras de permissão do Claude Code: absoluto com `//` e barras normais
+ * (`C:\\Users\\Ana\\docs` vira `//c/Users/Ana/docs`). Conferido no Windows com o Claude Code 2.1.333.
+ */
+export function permissionPath(p: string): string {
+  const s = p.replace(/\\/g, "/").replace(/^([A-Za-z]):/, (_, d: string) => `/${d.toLowerCase()}`);
+  return `/${s.startsWith("/") ? s : `/${s}`}`.replace(/\/+$/, "");
+}
+
+/**
+ * Regras do modo `folders`. Sem terminal e em `acceptEdits`, o Claude Code já recusa ler e gravar
+ * fora da pasta de trabalho (conferido no Windows: Read, Write, Glob e Grep negados). Aqui entram
+ * só as pastas que a pessoa liberou; as de leitura ganham uma negação de escrita, e chaves ou a
+ * pasta do runner dentro de uma pasta liberada continuam negadas.
+ */
+export function folderPermissions(f: FolderAccess): { additionalDirectories: string[]; deny: string[] } {
+  const deny: string[] = [];
+  for (const p of f.readOnly) deny.push(`Edit(${permissionPath(p)}/**)`);
+  for (const p of f.denied) {
+    const r = permissionPath(p);
+    deny.push(`Read(${r})`, `Read(${r}/**)`, `Edit(${r})`, `Edit(${r}/**)`);
+  }
+  return { additionalDirectories: [...f.writable, ...f.readOnly], deny };
+}
 
 /** PUXIBOT_CLAUDE_TOOLS troca a lista (nomes separados por vírgula; `default` = todas as do Claude Code). */
 export function claudeTools(env: NodeJS.ProcessEnv = process.env): string[] {

@@ -47,6 +47,30 @@ export function cleanEnv(base: NodeJS.ProcessEnv = process.env): Record<string, 
  */
 const CHILD_ENV_ALLOW = new Set([
   "PATH",
+  // Windows: sem estas a CLI não acha a pasta pessoal, os temporários nem os executáveis.
+  "PATHEXT",
+  "SYSTEMROOT",
+  "SYSTEMDRIVE",
+  "WINDIR",
+  "COMSPEC",
+  "USERPROFILE",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "USERNAME",
+  "USERDOMAIN",
+  "COMPUTERNAME",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "PROGRAMDATA",
+  "PROGRAMFILES",
+  "PROGRAMFILES(X86)",
+  "PROGRAMW6432",
+  "COMMONPROGRAMFILES",
+  "TEMP",
+  "TMP",
+  "OS",
+  "PROCESSOR_ARCHITECTURE",
+  "NUMBER_OF_PROCESSORS",
   "LANG",
   "LANGUAGE",
   "TERM",
@@ -73,7 +97,9 @@ export function childEnv(opts: { pass?: string[]; extra?: string[] } = {}, base:
   const explicit = new Set([...(opts.pass ?? []), ...(opts.extra ?? [])]);
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(cleanEnv(base))) {
-    if (CHILD_ENV_ALLOW.has(k) || k.startsWith("LC_") || explicit.has(k)) out[k] = v;
+    // No Windows os nomes não diferenciam maiúsculas ("Path", "SystemRoot").
+    const name = process.platform === "win32" ? k.toUpperCase() : k;
+    if (CHILD_ENV_ALLOW.has(name) || k.startsWith("LC_") || explicit.has(k)) out[k] = v;
   }
   // Pedido explícito da pessoa vale mesmo para nomes que o cleanEnv tira (exceto os do Puxibot).
   for (const k of opts.pass ?? []) {
@@ -160,7 +186,11 @@ function signalGroup(child: ChildProcess, sig: NodeJS.Signals): void {
   if (child.pid === undefined) return;
   try {
     if (process.platform !== "win32") process.kill(-child.pid, sig);
-    else child.kill(sig);
+    else if (child.exitCode === null && child.signalCode === null) {
+      // No Windows não há grupo de processos nem SIGTERM: o taskkill encerra a árvore
+      // (a CLI e os servidores MCP que ela iniciou).
+      execFile("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, () => {});
+    }
   } catch {
     try {
       child.kill(sig);
@@ -189,28 +219,37 @@ export function run(
   });
 }
 
+/**
+ * Extensões tentadas no Windows, em ordem. Só as que o `spawn` inicia sem shell: um `.cmd`
+ * (CLI instalada pelo npm) não serve, porque o Node recusa iniciá-lo direto.
+ */
+export function executableNames(cmd: string, platform: NodeJS.Platform = process.platform): string[] {
+  if (platform !== "win32" || /\.(exe|com)$/i.test(cmd)) return [cmd];
+  return [`${cmd}.exe`, `${cmd}.com`];
+}
+
 /** Procura um executável no PATH. */
 export async function which(cmd: string): Promise<string | null> {
-  if (cmd.includes("/")) {
-    const { access, constants } = await import("node:fs/promises");
-    try {
-      await access(cmd, constants.X_OK);
-      return cmd;
-    } catch {
-      return null;
-    }
-  }
   const { access, constants } = await import("node:fs/promises");
   const path = await import("node:path");
+  const names = executableNames(cmd);
+  const first = async (dir: string | null): Promise<string | null> => {
+    for (const n of names) {
+      const p = dir === null ? n : path.join(dir, n);
+      try {
+        await access(p, constants.X_OK);
+        return p;
+      } catch {
+        /* próximo */
+      }
+    }
+    return null;
+  };
+  if (cmd.includes("/") || (process.platform === "win32" && cmd.includes("\\"))) return first(null);
   for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
     if (!dir) continue;
-    const p = path.join(dir, cmd);
-    try {
-      await access(p, constants.X_OK);
-      return p;
-    } catch {
-      /* próximo */
-    }
+    const found = await first(dir);
+    if (found) return found;
   }
   return null;
 }

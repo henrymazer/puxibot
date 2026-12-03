@@ -1,3 +1,5 @@
+import os from "node:os";
+import path from "node:path";
 import type { Cli } from "@puxibot/shared";
 import type { RunnerConfig } from "../config.js";
 import { which } from "../proc.js";
@@ -20,11 +22,30 @@ export function binPathFor(cli: Cli, cfg: RunnerConfig): string {
   return process.env[envName] ?? cfg.cliPaths?.[cli] ?? ADAPTERS[cli].binName;
 }
 
+/**
+ * Onde o instalador oficial da CLI a deixa quando ela não está no PATH. No Windows o instalador
+ * do Claude Code grava em `%USERPROFILE%\\.local\\bin` e não altera o PATH.
+ */
+export function knownInstallPaths(cli: Cli, platform: NodeJS.Platform = process.platform, home = os.homedir()): string[] {
+  if (cli !== "claude") return [];
+  return platform === "win32" ? [path.win32.join(home, ".local", "bin", "claude.exe")] : [path.join(home, ".local", "bin", "claude")];
+}
+
+async function findCli(cli: Cli, cfg: RunnerConfig): Promise<string | null> {
+  const found = await which(binPathFor(cli, cfg));
+  if (found) return found;
+  for (const p of knownInstallPaths(cli)) {
+    const hit = await which(p);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 export async function detectClis(cfg: RunnerConfig, only?: Cli[]): Promise<CliStatus[]> {
   const list = only ?? CLI_ORDER;
   return Promise.all(
     list.map(async (cli) => {
-      const resolved = await which(binPathFor(cli, cfg));
+      const resolved = await findCli(cli, cfg);
       try {
         return await ADAPTERS[cli].detect(resolved);
       } catch (e) {

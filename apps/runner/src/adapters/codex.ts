@@ -15,6 +15,7 @@
  * Instruções do agente: AGENTS.md na pasta de trabalho (lido pelo Codex).
  * Estado: CODEX_HOME = ~/.puxibot/cli-state/codex/<ws>/<agente>, com auth.json ligado ao da pessoa.
  */
+import { osIsolated } from "../isolation.js";
 import { promises as fs, existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -123,7 +124,7 @@ export const codexAdapter: CliAdapter = {
 
     const common = ["--json", "--skip-git-repo-check"];
     if (input.model) common.push("-m", input.model);
-    if (isolation !== "none") {
+    if (osIsolated(isolation)) {
       // O isolamento é do runner; o sandbox do Codex (Landlock/bwrap) ficaria aninhado.
       common.push("--dangerously-bypass-approvals-and-sandbox");
     } else {

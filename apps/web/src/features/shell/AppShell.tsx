@@ -1,10 +1,10 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { Navigate, Outlet, useLocation, useSearchParams } from "react-router-dom";
+import { Navigate, Outlet, useSearchParams } from "react-router-dom";
 import { useWorkspace } from "../../store/workspace";
 import { rememberWorkspace, useSession } from "../../store/session";
 import { Button, ErrorState, LoadingState } from "../../components/ui";
 import { paths } from "../../lib/paths";
-import { Sidebar } from "./Sidebar";
+import { Rail } from "./Rail";
 import { QuickSwitcher } from "./QuickSwitcher";
 import { ShellContext, useWsId } from "./hooks";
 import { lazyNamed } from "../../lib/lazy";
@@ -19,9 +19,7 @@ export function AppShell() {
   const status = useWorkspace((s) => s.status);
   const error = useWorkspace((s) => s.error);
   const load = useWorkspace((s) => s.load);
-  const [navOpen, setNavOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
-  const location = useLocation();
   const known = workspaces.some((w) => w.id === ws);
   const [params] = useSearchParams();
   const hasAgentParam = params.has("agente");
@@ -35,9 +33,6 @@ export function AppShell() {
 
   useEffect(() => () => useWorkspace.getState().dispose(), []);
 
-  // Fecha a gaveta ao navegar.
-  useEffect(() => setNavOpen(false), [location.pathname]);
-
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -49,8 +44,8 @@ export function AppShell() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const openNav = useCallback(() => setNavOpen(true), []);
-  const closeNav = useCallback(() => setNavOpen(false), []);
+  const openNav = useCallback(() => undefined, []);
+  const closeNav = openNav;
   const openSwitcher = useCallback(() => setSwitcherOpen(true), []);
   const ctx = useMemo(() => ({ openNav, closeNav, openSwitcher }), [openNav, closeNav, openSwitcher]);
 
@@ -58,21 +53,12 @@ export function AppShell() {
 
   return (
     <ShellContext.Provider value={ctx}>
-      <div className="flex h-dvh w-full overflow-hidden bg-bg">
-        {/* Barra lateral fixa no desktop */}
-        <aside className="hidden w-[var(--tb-sidebar-w)] shrink-0 border-r border-line md:flex">
-          <Sidebar />
+      <div className="flex h-dvh w-full flex-col overflow-hidden bg-bg md:flex-row">
+        {/* Trilho fixo no desktop; no celular a mesma navegação fica na barra de baixo. */}
+        <aside className="hidden w-[72px] shrink-0 border-r border-line md:flex">
+          <Rail />
         </aside>
-        {/* Gaveta no celular */}
-        {navOpen && (
-          <div className="fixed inset-0 z-40 md:hidden" role="dialog" aria-modal="true" aria-label="Navegação">
-            <div className="tb-anim-fade absolute inset-0 bg-[var(--tb-overlay)]" onClick={closeNav} aria-hidden />
-            <aside className="tb-anim-drawer absolute inset-y-0 left-0 flex w-[min(86vw,320px)] shadow-pop">
-              <Sidebar onNavigate={closeNav} autoFocus />
-            </aside>
-          </div>
-        )}
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {status === "ready" && <TooManyConnectionsBanner />}
           {status === "error" ? (
             <ErrorState message={error ?? ""} onRetry={() => void load(ws)} className="mt-24" />
@@ -82,6 +68,7 @@ export function AppShell() {
             <Outlet />
           )}
         </main>
+        <Rail bottom />
       </div>
       {status === "ready" && <QuickSwitcher open={switcherOpen} onClose={() => setSwitcherOpen(false)} />}
       {status === "ready" && newTaskOpen && (

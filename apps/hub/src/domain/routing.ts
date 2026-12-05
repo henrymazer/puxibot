@@ -148,6 +148,9 @@ export async function routeMessage(
 
   const jobs: JobRow[] = [];
   for (const agent of targets.values()) {
+    // Na conversa com o orquestrador, cada mensagem solta abre um assunto: o trabalho e a resposta ficam
+    // na thread dela, com sessão própria na CLI, em vez de continuar a conversa inteira.
+    const opensTopic = !message.threadRootId && channel.kind === "dm" && agent.is_assistant === 1;
     // Agente mencionado que não é membro do canal só é acionado se a pessoa puder falar com ele
     // (accessMode) — checado em requestAgentWork junto com pausa e orçamento.
     const job = await requestAgentWork(ctx, {
@@ -156,7 +159,7 @@ export async function routeMessage(
       channel,
       prompt: message.body,
       triggerMessageId: message.id,
-      threadRootId: message.threadRootId,
+      threadRootId: message.threadRootId ?? (opensTopic ? message.id : null),
     });
     if (job) jobs.push(job);
   }

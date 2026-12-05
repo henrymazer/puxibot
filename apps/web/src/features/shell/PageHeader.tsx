@@ -1,10 +1,7 @@
 import type { ReactNode } from "react";
-import { Menu } from "lucide-react";
-import { IconButton } from "../../components/ui";
-import { useShell } from "./hooks";
 import { cn } from "../../lib/cn";
 
-/** Cabeçalho de tela. No celular inclui o botão que abre a barra lateral. */
+/** Cabeçalho de tela. */
 export function PageHeader({
   title,
   icon,
@@ -21,7 +18,6 @@ export function PageHeader({
   /** Deixa o subtítulo quebrar linha em vez de cortar com reticências (ex.: contadores com o painel aberto). */
   subtitleWrap?: boolean;
 }) {
-  const { openNav } = useShell();
   return (
     <header
       className={cn(
@@ -30,9 +26,6 @@ export function PageHeader({
         className,
       )}
     >
-      <IconButton label="Abrir menu" className="md:hidden" onClick={openNav}>
-        <Menu className="size-5" />
-      </IconButton>
       {icon && <span className="shrink-0 text-muted">{icon}</span>}
       <div className="min-w-0 flex-1 py-2">
         <h1 className="truncate text-base leading-tight font-semibold">{title}</h1>

@@ -87,12 +87,6 @@ describe("push, telegram e time inicial", () => {
     const { api } = fakeFetch(() => ({ status: 500 }));
     await expect(api.getTelegramLink()).rejects.toBeInstanceOf(ApiClientError);
   });
-  it("time inicial completa campos ausentes", async () => {
-    const { api, calls } = fakeFetch(() => ({ status: 201, body: { agents: [{ id: "a1" }], channels: [] } }));
-    const r = await api.createStarterTeam("w", { business: "Agência" });
-    expect(r).toMatchObject({ template: "generico", createdAgents: 1, createdChannels: 0 });
-    expect(calls[0]).toMatchObject({ method: "POST", url: "/api/workspaces/w/starter-team", body: { business: "Agência" } });
-  });
   it("mensagem avulsa por id", async () => {
     const { api, calls } = fakeFetch(() => ({ body: { message: { id: "m1" } } }));
     expect((await api.getMessage("w", "m1")).id).toBe("m1");

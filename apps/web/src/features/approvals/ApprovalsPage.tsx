@@ -10,6 +10,7 @@ import { Badge, Button, EmptyState, ErrorState, InlineError, Input, LoadingState
 import { formatDateTime, formatRelative } from "../../lib/format";
 import { actorName, isAdmin } from "../../lib/actors";
 import { cn } from "../../lib/cn";
+import { DecisionCard } from "./DecisionCard";
 
 type Filter = "pending" | "decided";
 
@@ -17,6 +18,7 @@ const KIND_LABEL: Record<ApprovalDTO["kind"], string> = {
   job_start: "Começar trabalho que ninguém pediu",
   action: "Ação sensível",
   secret: "Pedido de senha ou token",
+  decision: "Decisão",
 };
 
 type Scope = NonNullable<ApprovalDTO["scope"]>;
@@ -116,7 +118,8 @@ export function ApprovalsPage() {
               {list.map((a) => (
                 <li key={a.id}>
                   {a.kind === "secret" ? <SecretRequestCard approval={a} /> : null}
-                  {a.kind !== "secret" && <ApprovalCard
+                  {a.kind === "decision" ? <DecisionCard approval={a} /> : null}
+                  {a.kind !== "secret" && a.kind !== "decision" && <ApprovalCard
                     approval={a}
                     onDecided={(updated) => {
                       if (filter === "decided") return;
@@ -133,7 +136,8 @@ export function ApprovalsPage() {
   );
 }
 
-function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalDTO; onDecided: (a: ApprovalDTO) => void }) {
+/** `compact`: no painel ao lado da conversa, sem o campo de nota. */
+export function ApprovalCard({ approval: a, onDecided, compact = false }: { approval: ApprovalDTO; onDecided: (a: ApprovalDTO) => void; compact?: boolean }) {
   const ws = useWsId();
   const agents = useWorkspace((s) => s.agents);
   const members = useWorkspace((s) => s.members);
@@ -217,16 +221,20 @@ function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalDTO; onDec
       {a.status === "pending" ? (
         canDecide ? (
           <div className="mt-3 space-y-2">
-            <label className="sr-only" htmlFor={`note-${a.id}`}>
-              Nota para o agente (opcional)
-            </label>
-            <Textarea
-              id={`note-${a.id}`}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Nota opcional (ex.: pode seguir, mas avise no canal)"
-              className="min-h-16"
-            />
+            {!compact && (
+              <>
+                <label className="sr-only" htmlFor={`note-${a.id}`}>
+                  Nota para o agente (opcional)
+                </label>
+                <Textarea
+                  id={`note-${a.id}`}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="Nota opcional (ex.: pode seguir, mas avise no canal)"
+                  className="min-h-16"
+                />
+              </>
+            )}
             {isActionApproval && (
               <div>
                 <p id={`${scopeId}-label`} className="text-sm font-medium">
@@ -306,7 +314,7 @@ function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalDTO; onDec
  * Pedido de segredo: a pessoa digita aqui e o valor vai direto para o hub, que o guarda cifrado no destino.
  * O agente só fica sabendo que foi guardado. O campo é limpo logo depois do envio e nada fica no estado global.
  */
-function SecretRequestCard({ approval: a }: { approval: ApprovalDTO }) {
+export function SecretRequestCard({ approval: a }: { approval: ApprovalDTO }) {
   const ws = useWsId();
   const agents = useWorkspace((s) => s.agents);
   const members = useWorkspace((s) => s.members);

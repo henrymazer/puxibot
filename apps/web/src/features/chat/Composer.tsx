@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { create } from "zustand";
 import { ArrowUp, FileText, Loader2, Paperclip, Quote, X } from "lucide-react";
-import type { ChannelDTO, FileDTO } from "@puxibot/shared";
+import type { ChannelDTO, FileDTO, MessageDTO } from "@puxibot/shared";
 import { useWorkspace } from "../../store/workspace";
 import { api } from "../../api";
 import { toast } from "../../components/toast";
@@ -46,11 +46,14 @@ export function Composer({
   threadRootId,
   placeholder,
   autoFocus,
+  onSent,
 }: {
   channel: ChannelDTO;
   threadRootId?: string;
   placeholder: string;
   autoFocus?: boolean;
+  /** Chamado com a mensagem que acabou de ser enviada. */
+  onSent?: (message: MessageDTO) => void;
 }) {
   const key = composerKey(channel.id, threadRootId);
   const ws = useWorkspace((s) => s.wsId)!;
@@ -150,12 +153,13 @@ export function Composer({
     if (!canSend) return;
     setSending(true);
     try {
-      await sendMessage(channel.id, {
+      const sent = await sendMessage(channel.id, {
         body: draft.trim(),
         threadRootId,
         quote,
         attachmentIds: ready.length ? ready.map((u) => u.result!.id) : undefined,
       });
+      onSent?.(sent);
       setDraft(key, "");
       setQuote(key, undefined);
       setUploads([]);

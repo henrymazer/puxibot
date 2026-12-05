@@ -2,7 +2,7 @@
  * `puxibot mcp`: servidor MCP por stdio com as ferramentas nativas do Puxibot.
  * Iniciado pela CLI de IA durante um job (não pela pessoa). Lê do ambiente:
  *   PUXIBOT_HUB_URL, PUXIBOT_JOB_TOKEN (obrigatórios)
- *   PUXIBOT_TOOL_PERMS (JSON), PUXIBOT_AGENT_IS_ASSISTANT ("1"/"0"), PUXIBOT_AGENT_KIND ("builder" ou vazio),
+ *   PUXIBOT_TOOL_PERMS (JSON), PUXIBOT_AGENT_IS_ASSISTANT ("1"/"0"),
  *   PUXIBOT_CHANNEL_ID
  */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -73,7 +73,7 @@ export function createPuxibotMcpServer(env: NodeJS.ProcessEnv = process.env, cwd
   );
 
   for (const t of TOOLS) {
-    if (!toolAllowed(t, perms, isAssistant, env.PUXIBOT_AGENT_KIND || null)) continue;
+    if (!toolAllowed(t, perms, isAssistant)) continue;
     server.registerTool(
       t.name,
       { title: t.title, description: t.description, inputSchema: t.input },

@@ -229,7 +229,6 @@ export async function handleRunnerInbound(ctx: HubCtx, userId: string, agentHand
   const handle = String(agentHandle ?? "").trim().replace(/^@/, "").toLowerCase().slice(0, 64);
   const [agent] = await all<AgentRow>(db, "SELECT * FROM agents WHERE workspace_id = ? AND handle = ?", ctx.wsId, handle);
   if (!agent) return `Não achei o agente @${handle || "?"} neste workspace. Confira com \`puxibot whatsapp status\` e conecte de novo.`;
-  if (agent.system_kind === "builder") return "O agente criador conversa só pela interface.";
   if (!(await getMember(db, ctx.wsId, userId)) || !(await canTalkTo(db, agent, userId))) return `Você não tem permissão para falar com ${agent.name}.`;
   if ((await hit(db, `chat:runner:${userId}`, 60 * 60_000)).count > INBOUND_PER_HOUR) return "Muitas mensagens em pouco tempo. Tente de novo daqui a pouco.";
   return startChatWork(ctx, { userId, agent, provider: "whatsapp", replyTo: `${CHAT_REPLY_RUNNER_PREFIX}${userId}`, text });

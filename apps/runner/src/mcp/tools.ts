@@ -8,7 +8,7 @@ import { z } from "zod";
 import { setupPlanSchema } from "@puxibot/shared";
 import type { RequestOptions } from "./hubApi.js";
 
-export type Perm = { tool: "messages" | "memory" | "tasks" | "wiki" | "drive" | "agents"; level: "read" | "write" } | "always" | "assistant" | "builder";
+export type Perm = { tool: "messages" | "memory" | "tasks" | "wiki" | "drive" | "agents"; level: "read" | "write" } | "always" | "assistant";
 
 export interface ToolContext {
   channelId: string | null;
@@ -147,8 +147,10 @@ export const TOOLS: ToolDef[] = [
         .max(600)
         .optional()
         .describe("Trecho copiado letra por letra da mensagem da pessoa que diz isso. Sem ele (ou se o trecho não existir na conversa), a memória fica marcada como não confirmada."),
+      geral: z.boolean().optional().describe("Num assunto de projeto a memória fica no projeto. Passe true quando ela vale para todos os projetos (\"sempre\", \"nunca\", \"em todos os clientes\")."),
     },
-    run: (a, ctx) => ctx.call({ method: "POST", path: "/api/tool/memories", json: { scope: a.scope, content: a.content, ...(a.citacao ? { quote: a.citacao } : {}) } }),
+    run: (a, ctx) =>
+      ctx.call({ method: "POST", path: "/api/tool/memories", json: { scope: a.scope, content: a.content, ...(a.citacao ? { quote: a.citacao } : {}), ...(a.geral ? { general: true } : {}) } }),
   },
   {
     name: "consultar_memoria",
@@ -365,6 +367,27 @@ export const TOOLS: ToolDef[] = [
       }),
   },
   {
+    name: "delegar",
+    title: "Chamar um ajudante",
+    description:
+      "Entrega uma parte do trabalho a um ajudante temporário e espera o relatório dele (pode levar minutos). O ajudante não vê esta conversa: recebe o objetivo, as palavras literais de quem pediu (o Puxibot inclui sozinho) e os limites. Ele tem as mesmas ferramentas e permissões que você e some ao terminar.",
+    action: "chamar ajudantes",
+    perm: "assistant",
+    input: {
+      funcao: z.string().min(1).max(40).describe('O papel do ajudante, em uma ou duas palavras: "Pesquisa", "Redação", "Preço".'),
+      objetivo: z.string().min(1).max(4000).describe("O que ele deve entregar e como saber que ficou pronto. Inclua os fatos que ele precisa e você já sabe."),
+      limites: z.array(z.string().min(1).max(300)).max(8).optional().describe('O que ele não deve fazer: "só leia, não envie nada", "não mude o preço".'),
+      entrega: z.string().max(600).optional().describe("O formato do relatório, se importar."),
+    },
+    run: (a, ctx) =>
+      ctx.call({
+        method: "POST",
+        path: "/api/tool/delegate",
+        json: { role: a.funcao, goal: a.objetivo, limits: a.limites, delivery: a.entrega },
+        timeoutMs: 60 * 60_000,
+      }),
+  },
+  {
     name: "pedir_aprovacao",
     title: "Pedir aprovação",
     description:
@@ -393,6 +416,47 @@ export const TOOLS: ToolDef[] = [
         if (status && status !== "pending") return cur;
       }
       return { id, status: "pending", note: "Ainda sem decisão. Não faça a ação; avise na resposta que está aguardando aprovação." };
+    },
+  },
+  {
+    name: "pedir_decisao",
+    title: "Pedir decisão",
+    description:
+      "Mostra à pessoa um cartão com 2 a 4 opções, uma recomendada, e espera a escolha. Ela também pode escrever outra coisa. Use para a pergunta que só ela pode responder e para aprovar o plano de um trabalho grande antes de começar. Não use para o que dá para descobrir lendo.",
+    action: "pedir decisões",
+    perm: "always",
+    input: {
+      pergunta: z.string().min(1).max(200).describe("A decisão, em uma linha."),
+      contexto: z.string().max(3000).optional().describe("O que ela precisa saber para decidir. Para um plano: as etapas e quem faz cada uma."),
+      opcoes: z
+        .array(z.object({ titulo: z.string().min(1).max(120), detalhe: z.string().max(600).optional().describe("O que acontece se ela escolher esta.") }))
+        .min(2)
+        .max(4),
+      recomendada: z.number().int().min(0).max(3).optional().describe("Índice (a partir de 0) da opção que você recomenda. Padrão 0."),
+      esperarMinutos: z.number().min(1).max(120).optional().describe("Quanto esperar no máximo (padrão 15)."),
+    },
+    run: async (a, ctx) => {
+      const opcoes = a.opcoes as { titulo: string; detalhe?: string }[];
+      const created = await ctx.call<{ id: string }>({
+        method: "POST",
+        path: "/api/tool/decisions",
+        json: { question: a.pergunta, context: a.contexto, options: opcoes.map((o) => ({ title: o.titulo, detail: o.detalhe })), recommended: a.recomendada ?? 0 },
+      });
+      const deadline = Date.now() + ((a.esperarMinutos as number) ?? 15) * 60_000;
+      while (Date.now() < deadline) {
+        await ctx.sleep(4000);
+        const cur = await ctx.call<{ status: string; decisionNote?: string | null; decision?: { chosen: number | null } | null }>({
+          method: "GET",
+          path: `/api/tool/approvals/${encodeURIComponent(created.id)}`,
+        });
+        if (cur.status === "pending") continue;
+        if (cur.status === "rejected") return { status: "dispensada", nota: "A pessoa dispensou a pergunta sem escolher. Não siga por conta própria: pare e diga o que ficou em aberto." };
+        const chosen = cur.decision?.chosen;
+        return chosen != null
+          ? { status: "escolhida", opcao: opcoes[chosen]?.titulo ?? chosen, ...(cur.decisionNote ? { observacao: cur.decisionNote } : {}) }
+          : { status: "outra_resposta", resposta: cur.decisionNote ?? "", nota: "Ela não escolheu nenhuma das opções; vale o que escreveu." };
+      }
+      return { id: created.id, status: "pendente", nota: "Ainda sem decisão. Não siga por conta própria: termine dizendo que a decisão está esperando por ela no painel." };
     },
   },
   {
@@ -468,24 +532,37 @@ export const TOOLS: ToolDef[] = [
     },
     run: (a, ctx) => ctx.call({ method: "POST", path: "/api/tool/routines", json: a }),
   },
-  // ---------- Só o agente criador ----------
+  // ---------- Configuração conduzida pelo orquestrador ----------
   {
-    name: "listar_catalogo_conectores",
-    title: "Listar catálogo de conectores",
-    description: "Lista os apps com conexão pronta (id, nome, para que serve, requisitos) e os conectores que o time já tem. Use antes de propor a estrutura.",
-    action: "ver o catálogo de conectores",
-    perm: "builder",
+    name: "preparar_configuracao",
+    title: "Preparar configuração",
+    description:
+      "Chame quando a pessoa quiser contar como trabalha, ou pedir para preparar o Puxibot para o trabalho dela ou para um projeto novo. Devolve o guia de como conduzir a conversa e o catálogo de conexões prontas.",
+    action: "preparar a configuração",
+    perm: "assistant",
     input: {},
-    run: (_a, ctx) => ctx.call({ method: "GET", path: "/api/tool/setup/catalog" }),
+    run: async (_a, ctx) => ({ guia: SETUP_GUIDE, ...((await ctx.call({ method: "GET", path: "/api/tool/setup/catalog" })) as Record<string, unknown>) }),
   },
   {
-    name: "propor_estrutura",
-    title: "Propor estrutura",
+    name: "propor_configuracao",
+    title: "Propor configuração",
     description:
-      "Entrega o plano completo da estrutura do time para a pessoa revisar na tela: canais, agentes, skills, rotinas, páginas da wiki, memórias e conectores necessários. Não cria nada: quem cria é a pessoa, pelo botão da tela. Chamar de novo substitui o plano anterior, então mande sempre o plano inteiro.",
-    action: "propor a estrutura do time",
-    perm: "builder",
-    input: setupPlanSchema.shape,
+      "Entrega um plano para a pessoa revisar na tela: memórias do time, páginas da wiki, rotinas, skills e conexões. Não cria nada: quem cria é a pessoa, pelo botão. Chamar de novo substitui o plano anterior, então mande sempre o plano inteiro. Chame `preparar_configuracao` antes.",
+    action: "propor a configuração",
+    perm: "assistant",
+    input: {
+      summary: setupPlanSchema.shape.summary,
+      project: setupPlanSchema.shape.project.describe("Nome do projeto, quando o plano é de um cliente ou frente específica. As memórias do plano ficam no projeto e a página dele é criada na wiki."),
+      memories: setupPlanSchema.shape.memories,
+      wikiPages: setupPlanSchema.shape.wikiPages,
+      routines: z
+        .array(z.object({ name: z.string().min(1).max(100), prompt: z.string().min(1).max(4000), cron: z.string().min(1).max(120), timezone: z.string().optional() }))
+        .max(12)
+        .default([])
+        .describe("Rotinas que você mesmo roda. `cron` com 5 campos."),
+      skills: setupPlanSchema.shape.skills,
+      connectors: setupPlanSchema.shape.connectors,
+    },
     run: (a, ctx) => ctx.call({ method: "POST", path: "/api/tool/setup/plan", json: a }),
   },
   {
@@ -499,11 +576,37 @@ export const TOOLS: ToolDef[] = [
   },
 ];
 
+/**
+ * Guia da conversa de configuração. Fica fora do prompt do orquestrador: só entra no contexto quando
+ * ele chama `preparar_configuracao`.
+ */
+export const SETUP_GUIDE = [
+  "A pessoa quer te contar como trabalha (o negócio todo, ou um cliente, projeto ou frente nova). Seu papel é entender e propor o que vale guardar; ela revisa e cria.",
+  "",
+  "Como conduzir:",
+  "- Entenda duas coisas: como o trabalho funciona hoje (o que faz, para quem, com que ferramentas) e o que ela quer que você faça.",
+  "- Pergunte só o que muda o plano, no máximo três perguntas curtas por vez. Se ela já descreveu o bastante, não pergunte: proponha.",
+  "- Antes de propor, veja o que já existe (memórias, wiki, `jaConectados`) para não repetir.",
+  "- Quando tiver o suficiente, chame `propor_configuracao` com o plano COMPLETO. Na resposta, resuma em poucas linhas e diga que ela revisa e cria pelo painel ao lado, e que pode pedir ajustes.",
+  "- Para ajustar, chame `propor_configuracao` de novo com o plano inteiro revisado.",
+  "- Você não cria nada direto nesta conversa e nunca altera o que já existe.",
+  "- Nunca peça nem aceite senha, token ou chave. As conexões são feitas por ela na tela, depois de criar o plano.",
+  "",
+  "Como escrever o plano:",
+  "- Não proponha agentes nem canais: você chama ajudantes quando o trabalho pedir.",
+  "- Projeto: se a conversa é sobre um cliente, um projeto ou uma frente específica, passe o nome em `project`. O resumo vira a página do projeto na wiki, as memórias do plano valem só nele e este assunto ganha o rótulo. Sem `project`, tudo é geral.",
+  "- No plano de um projeto, ponha em `memories` só o que é daquele projeto. O que vale para tudo (tom de voz, o que nunca fazer) guarde à parte com `lembrar` e `geral: true`.",
+  "- Memórias: fatos ditos pela pessoa, um por frase.",
+  "- Páginas da wiki: o que precisa ser consultado depois (como atendemos, tom de voz, políticas, o resumo de um projeto), com o que ela disse. Não invente processos.",
+  "- Rotinas: só quando houver um ritmo claro (\"toda segunda\", \"todo dia às 9h\"). `cron` com 5 campos, no fuso dela. Quem roda é você.",
+  "- Skills: só para um procedimento que ela descreveu passo a passo. Curtas.",
+  "- Conexões: um item por ferramenta externa necessária. Use o `catalogId` quando o app estiver no catálogo; senão, só o nome. Em `reason`, diga para que serve.",
+].join("\n");
+
 /** A ferramenta deve ser oferecida, dadas as permissões conhecidas do agente? */
-export function toolAllowed(t: ToolDef, perms: Record<string, string> | null, isAssistant: boolean | null, agentKind: string | null = null): boolean {
+export function toolAllowed(t: ToolDef, perms: Record<string, string> | null, isAssistant: boolean | null): boolean {
   if (t.perm === "always") return true;
   if (t.perm === "assistant") return isAssistant !== false;
-  if (t.perm === "builder") return agentKind === "builder";
   if (!perms) return true;
   // Ausente = padrão do contrato para ferramentas nativas (`write`); o hub confere de novo.
   const level = perms[t.perm.tool] ?? "write";

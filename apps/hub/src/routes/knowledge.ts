@@ -11,13 +11,31 @@ import { userActor } from "../domain/actor";
 import { publishAgent, requireAgentRow } from "../domain/agents";
 import { assertPublicHttps, beginOAuth, oauthCallbackUrl } from "../domain/connectorOauth";
 import { grantConnector } from "../domain/setup";
-import { confirmMemory, createMemory, deleteMemory, getMemory, listMemories, updateMemory } from "../domain/memories";
-import { toConnectorDTO, toSkillDTO, type AgentRow, type ConnectorRow, type SkillRow } from "../domain/rows";
+import { confirmMemory, createMemory, deleteMemory, getMemory, listMemories, setMemoryProject, updateMemory } from "../domain/memories";
+import { ensureProject, getProject, listProjects } from "../domain/projects";
+import { toConnectorDTO, toMemoryDTO, toSkillDTO, type AgentRow, type ConnectorRow, type MemoryRow, type SkillRow } from "../domain/rows";
 
 /** Memórias (individual e do time), skills e conectores. */
 export const knowledgeRoutes = new Hono<WsEnv>();
 
 const contentSchema = z.object({ content: z.string().trim().min(1).max(5000) });
+/** Edição de memória: o texto, o projeto (null = geral), ou os dois. */
+const memoryPatchSchema = z
+  .object({ content: z.string().trim().min(1).max(5000).optional(), projectId: z.string().min(1).max(64).nullable().optional() })
+  .refine((b) => b.content !== undefined || b.projectId !== undefined, "Informe o texto ou o projeto.");
+
+async function patchMemory(c: Context<WsEnv>, row: MemoryRow) {
+  const db = c.env.DB;
+  const wsId = c.get("wsId");
+  const body = await readBody(c, memoryPatchSchema);
+  let dto = toMemoryDTO(row);
+  if (body.projectId !== undefined) {
+    if (body.projectId && !(await getProject(db, wsId, body.projectId))) throw notFound("Projeto não encontrado.");
+    dto = await setMemoryProject(db, wsId, row, body.projectId);
+  }
+  if (body.content !== undefined) dto = await updateMemory(db, wsId, { ...row, project_id: dto.projectId ?? null }, body.content);
+  return dto;
+}
 
 function canManageAgent(c: Context<WsEnv>, agent: AgentRow) {
   return agent.owner_user_id === c.get("userId") || isAdmin(c);
@@ -58,8 +76,7 @@ async function requireAgentMemory(c: Context<WsEnv>, agent: AgentRow) {
 knowledgeRoutes.patch("/agents/:id/memories/:mid", async (c) => {
   const agent = await agentForMemory(c, true);
   const row = await requireAgentMemory(c, agent);
-  const { content } = await readBody(c, contentSchema);
-  return c.json(await updateMemory(c.env.DB, c.get("wsId"), row, content));
+  return c.json(await patchMemory(c, row));
 });
 
 // Confirma uma memória que um agente gravou sem citação conferida.
@@ -73,6 +90,15 @@ knowledgeRoutes.delete("/agents/:id/memories/:mid", async (c) => {
   const row = await requireAgentMemory(c, agent);
   await deleteMemory(c.env.DB, c.get("wsId"), row.id);
   return c.body(null, 204);
+});
+
+// ---------- Projetos (páginas da wiki marcadas como projeto) ----------
+knowledgeRoutes.get("/projects", async (c) => c.json({ items: await listProjects(c.env.DB, c.get("wsId")) }));
+
+knowledgeRoutes.post("/projects", async (c) => {
+  const { name } = await readBody(c, z.object({ name: z.string().trim().min(1).max(120) }));
+  const { project, created } = await ensureProject(c.get("hub"), userActor(c.get("userId"), isAdmin(c)), name);
+  return c.json(project, created ? 201 : 200);
 });
 
 // ---------- Memória do time (qualquer membro lê e edita) ----------
@@ -99,8 +125,7 @@ async function requireTeamMemory(c: Context<WsEnv>) {
 
 knowledgeRoutes.patch("/memories/:mid", async (c) => {
   const row = await requireTeamMemory(c);
-  const { content } = await readBody(c, contentSchema);
-  return c.json(await updateMemory(c.env.DB, c.get("wsId"), row, content));
+  return c.json(await patchMemory(c, row));
 });
 
 knowledgeRoutes.post("/memories/:mid/confirm", async (c) => c.json(await confirmMemory(c.env.DB, c.get("wsId"), await requireTeamMemory(c))));

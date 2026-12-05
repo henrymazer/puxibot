@@ -8,6 +8,9 @@ export const paths = {
   channel: (ws: string, id: string) => `/w/${ws}/c/${id}`,
   thread: (ws: string, channelId: string, rootId: string) => `/w/${ws}/c/${channelId}?thread=${rootId}`,
   team: (ws: string) => `/w/${ws}/equipe`,
+  /** Aba Time: a conversa entre as pessoas. */
+  teamChat: (ws: string) => `/w/${ws}/time`,
+  teamChannel: (ws: string, id: string) => `/w/${ws}/time/${id}`,
   approvals: (ws: string) => `/w/${ws}/aprovacoes`,
   settings: (ws: string, section = "perfil") => `/w/${ws}/config/${section}`,
   pair: (ws: string, code?: string) => `/w/${ws}/parear${code ? `?code=${encodeURIComponent(code)}` : ""}`,
@@ -15,6 +18,7 @@ export const paths = {
   tasks: (ws: string, taskId?: string) => `/w/${ws}/tarefas${taskId ? `?tarefa=${encodeURIComponent(taskId)}` : ""}`,
   wiki: (ws: string, pageId?: string) => `/w/${ws}/wiki${pageId ? `/${pageId}` : ""}`,
   drive: (ws: string) => `/w/${ws}/drive`,
+  memory: (ws: string) => `/w/${ws}/memoria`,
   routines: (ws: string) => `/w/${ws}/rotinas`,
   onboarding: (ws: string) => `/w/${ws}/boas-vindas`,
   /** Conversa com o agente criador e revisão do plano. */

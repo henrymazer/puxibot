@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import { LoadingState } from "../../components/ui";
-import { Bell, Building2, KeyRound, Laptop, LockKeyhole, MessagesSquare, Plug, Settings, Sparkles, UserRound } from "lucide-react";
+import { Bell, Bot, Building2, CalendarClock, KeyRound, Laptop, LockKeyhole, MessagesSquare, Plug, ReceiptText, Settings, Sparkles, UserRound } from "lucide-react";
 import { PageHeader } from "../shell/PageHeader";
 import { useWsId } from "../shell/hooks";
 import { paths } from "../../lib/paths";
@@ -11,19 +11,26 @@ const SECTIONS = [
   { id: "perfil", label: "Perfil", icon: UserRound },
   { id: "notificacoes", label: "Notificações", icon: Bell },
   { id: "computadores", label: "Computadores", icon: Laptop },
-  { id: "tokens", label: "Tokens pessoais", icon: KeyRound },
   { id: "workspace", label: "Workspace", icon: Building2 },
   { id: "skills", label: "Skills", icon: Sparkles },
   { id: "conectores", label: "Conectores", icon: Plug },
   { id: "canais", label: "Canais de conversa", icon: MessagesSquare },
   { id: "cofre", label: "Cofre", icon: LockKeyhole },
+  { id: "tokens", label: "Avançado: tokens", icon: KeyRound },
+];
+
+/** Telas que saíram do menu principal e agora se abrem a partir dos Ajustes. */
+const AREAS = [
+  { to: (ws: string) => paths.routines(ws), label: "Rotinas", icon: CalendarClock },
+  { to: (ws: string) => paths.team(ws), label: "Agentes", icon: Bot },
+  { to: (ws: string) => paths.usage(ws), label: "Uso", icon: ReceiptText },
 ];
 
 export function SettingsLayout() {
   const ws = useWsId();
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
-      <PageHeader title="Configurações" icon={<Settings className="size-5" />} />
+      <PageHeader title="Ajustes" icon={<Settings className="size-5" />} />
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <nav
           aria-label="Seções das configurações"
@@ -43,6 +50,14 @@ export function SettingsLayout() {
                 >
                   <s.icon className="size-4" aria-hidden />
                   {s.label}
+                </NavLink>
+              </li>
+            ))}
+            {AREAS.map((a) => (
+              <li key={a.label} className="shrink-0">
+                <NavLink to={a.to(ws)} className="flex h-10 items-center gap-2 rounded-md px-3 text-sm whitespace-nowrap text-muted hover:bg-surface-2 hover:text-ink md:h-9">
+                  <a.icon className="size-4" aria-hidden />
+                  {a.label}
                 </NavLink>
               </li>
             ))}

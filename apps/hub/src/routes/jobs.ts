@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { JOB_STATUSES } from "@puxibot/shared";
-import { all, first, placeholders, run, type SqlValue } from "../lib/db";
+import { all, first, parseJson, placeholders, run, type SqlValue } from "../lib/db";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors";
 import { readBody } from "../lib/validate";
 import { isAdmin } from "../http/auth";
@@ -89,6 +89,8 @@ const decideSchema = z.object({
   note: z.string().max(1000).optional(),
   /** Só em aprovação de ação: vale só esta vez, até o fim do trabalho, ou sempre (vira regra do agente). */
   scope: z.enum(["once", "job", "always"]).default("once"),
+  /** Só em decisão com opções: o índice da opção escolhida. Sem ele, a resposta é o texto de `note`. */
+  option: z.number().int().min(0).optional(),
   /** Só em pedido de segredo: o valor digitado (e o usuário, em login de site). Nunca volta na resposta. */
   ...secretAnswerSchema.shape,
 });
@@ -104,15 +106,24 @@ jobRoutes.post("/approvals/:id/decide", async (c) => {
   if (approval.kind === "secret") return c.json(await answerSecretRequest(hub, approval, userId, body), 200, { "Cache-Control": "no-store" });
   if (approval.approver_user_id !== userId && !isAdmin(c)) throw forbidden("Só o responsável ou um admin decide esta aprovação.");
   const now = Date.now();
+  let chosen: number | null = null;
+  if (approval.kind === "decision" && body.decision === "approved") {
+    const count = parseJson<{ options: unknown[] } | null>(approval.options_json ?? null, null)?.options.length ?? 0;
+    if (body.option !== undefined) {
+      if (body.option >= count) throw badRequest("Essa opção não existe.");
+      chosen = body.option;
+    } else if (!body.note?.trim()) throw badRequest("Escolha uma opção ou escreva a sua resposta.");
+  }
   const changed = await run(
     db,
-    `UPDATE approvals SET status = ?, decided_by = ?, decided_at = ?, decision_note = ?, scope = ?
+    `UPDATE approvals SET status = ?, decided_by = ?, decided_at = ?, decision_note = ?, scope = ?, chosen_option = ?
      WHERE workspace_id = ? AND id = ? AND status = 'pending'`,
     body.decision,
     userId,
     now,
     body.note ?? null,
     approval.action_id ? body.scope : null,
+    chosen,
     wsId,
     approval.id,
   );
@@ -124,6 +135,7 @@ jobRoutes.post("/approvals/:id/decide", async (c) => {
     decided_at: now,
     decision_note: body.note ?? null,
     scope: approval.action_id ? body.scope : null,
+    chosen_option: chosen,
   };
   // Antes de avisar a tela: o intermediário do runner já pode consultar o estado da ação.
   await applyActionDecision(hub, decided, body.decision, body.scope, userId);

@@ -52,6 +52,8 @@ export async function createMemory(
     status?: "confirmed" | "tentative";
     quote?: string | null;
     sourceMessageId?: string | null;
+    /** Memória de um projeto; sem ele, é geral. */
+    projectId?: string | null;
   },
 ): Promise<MemoryDTO> {
   const now = Date.now();
@@ -70,12 +72,13 @@ export async function createMemory(
     status: input.status ?? "confirmed",
     quote: input.quote ?? null,
     source_message_id: input.sourceMessageId ?? null,
+    project_id: input.projectId ?? null,
   };
   await run(
     db,
     `INSERT INTO memories (id, workspace_id, scope, agent_id, content, source, created_by_type, created_by_id, created_at, updated_at, on_behalf_of_user_id,
-       status, quote, source_message_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       status, quote, source_message_id, project_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     row.id,
     row.workspace_id,
     row.scope,
@@ -90,8 +93,16 @@ export async function createMemory(
     row.status ?? "confirmed",
     row.quote ?? null,
     row.source_message_id ?? null,
+    row.project_id ?? null,
   );
   return toMemoryDTO(row);
+}
+
+/** Move a memória entre geral (`null`) e um projeto. */
+export async function setMemoryProject(db: D1Database, wsId: string, row: MemoryRow, projectId: string | null): Promise<MemoryDTO> {
+  const now = Date.now();
+  await run(db, "UPDATE memories SET project_id = ?, updated_at = ? WHERE workspace_id = ? AND id = ?", projectId, now, wsId, row.id);
+  return toMemoryDTO({ ...row, project_id: projectId, updated_at: now });
 }
 
 /** Edição feita por uma pessoa: o texto passa a ser dela, então a memória fica confirmada. */

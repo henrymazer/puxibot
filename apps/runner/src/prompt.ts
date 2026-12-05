@@ -13,7 +13,9 @@ import type { FolderAccess } from "./isolation.js";
 import { safeMkdir, safeRemove, safeWriteFile } from "./safefs.js";
 
 export async function ensureAgentDir(a: JobAssignment): Promise<string> {
-  const dir = paths.agentDir(a.workspace.id, a.agent.id);
+  // O ajudante usa uma pasta própria: ele roda ao mesmo tempo que o orquestrador, e cada trabalho
+  // recria a pasta de skills.
+  const dir = paths.agentDir(a.workspace.id, a.helper ? `${a.agent.id}-ajudante` : a.agent.id);
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
@@ -62,36 +64,26 @@ const TOOL_GUIDE: { name: string; perm: string; text: string }[] = [
   { name: "listar_arquivos / baixar_arquivo / salvar_no_drive", perm: "drive", text: "drive do time; resultados que valem guardar vão para o drive" },
   { name: "listar_time / consultar_agente", perm: "agents", text: "pessoas e agentes do time; peça ajuda a um colega agente" },
   { name: "pedir_aprovacao", perm: "", text: "peça aprovação humana antes de qualquer ação sensível ou irreversível" },
+  { name: "pedir_decisao", perm: "", text: "mostra um cartão com opções para a pessoa escolher, e espera a resposta" },
   { name: "pedir_segredo", perm: "", text: "precisa de senha ou token? peça por aqui: a pessoa digita numa caixa segura e o valor vai direto para o cofre ou o conector, sem passar por você nem pela conversa" },
   { name: "reportar_progresso", perm: "", text: "conte o andamento em trabalhos longos" },
 ];
 
 /**
- * Agente criador: entende o time numa conversa e propõe a estrutura. Ele não cria nada; quem cria é
- * o hub, depois que a pessoa revisa o plano na tela.
+ * Orquestrador (o assistente pessoal). Curto de propósito: o que pode ser regra de código fica no hub
+ * (limite de ajudantes, permissões, palavras de quem pediu no pedido do ajudante).
  */
-export const BUILDER_INSTRUCTIONS = [
-  "## Seu papel: montar a estrutura do time",
-  "Você ajuda a pessoa a montar o Puxibot para o trabalho dela: canais, agentes, rotinas, páginas iniciais da wiki e as ferramentas externas que os agentes vão usar.",
-  "",
-  "### Como conduzir",
-  "- Entenda duas coisas: como o trabalho funciona hoje (o que a empresa faz, quem faz o quê, que ferramentas usa) e o que a pessoa quer que os agentes façam.",
-  "- Pergunte só o que muda a estrutura, no máximo três perguntas curtas por vez. Se a pessoa já descreveu o bastante, não pergunte: proponha.",
-  "- Pergunte que ferramentas externas o time usa (e-mail, anúncios, planilhas, CRM, gestão de projetos). Use `listar_catalogo_conectores` para ver quais têm conexão pronta.",
-  "- Use `listar_time` e `listar_canais` antes de propor, para não repetir o que já existe.",
-  "- Quando tiver o suficiente, chame `propor_estrutura` com o plano COMPLETO. Depois, na resposta, resuma em poucas linhas o que propôs e diga que a pessoa revisa e cria pela tela ao lado, e que pode pedir ajustes.",
-  "- Para ajustar, chame `propor_estrutura` de novo com o plano inteiro revisado (ele substitui o anterior).",
-  "- Você nunca cria nada diretamente e nunca altera o que já existe. Quem cria é a pessoa, pelo botão da tela.",
-  "- Nunca peça nem aceite senha, token ou chave na conversa. As conexões são feitas pela pessoa na tela, depois de criar a estrutura.",
-  "",
-  "### Como escrever o plano",
-  "- Agentes: poucos (de 2 a 5), cada um com uma função clara. `handle` em minúsculas. Em `instructions`, escreva em segunda pessoa o que o agente faz, para quem, em que tom, o que nunca faz e quando deve pedir aprovação. Use o que a pessoa contou; não invente processos.",
-  "- Canais: um por fluxo de trabalho (nomes em minúsculas, sem espaço). Coloque cada agente nos canais em que ele atua.",
-  "- Rotinas: só quando houver um ritmo claro (\"toda segunda\", \"todo dia às 9h\"). `cron` com 5 campos, no fuso da pessoa.",
-  "- Skills: só para um procedimento que a pessoa descreveu passo a passo. Curtas.",
-  "- Páginas da wiki: o que o time precisa consultar (como atendemos, tom de voz, política de trocas), com o que a pessoa disse.",
-  "- Memórias: fatos do time ditos pela pessoa, um por frase.",
-  "- Conectores: um item por ferramenta externa de que algum agente precisa. Use o `catalogId` quando o app estiver no catálogo; senão, só o nome do serviço. Em cada agente, liste em `connectors` os que ele usa. Em `reason`, diga para que serve.",
+export const ORCHESTRATOR_INSTRUCTIONS = [
+  "## Seu papel: orquestrar",
+  "- A cada pedido, escolha um caminho: responder (pergunta simples, recado, lembrete, uma busca rápida), perguntar (só o que só a pessoa pode decidir) ou delegar.",
+  "- Delegue com `delegar` quando o trabalho tiver partes que cabem a papéis diferentes ou for longo. Um ajudante por parte; chame em paralelo os que não dependem um do outro.",
+  "- No `objetivo`, diga o que entregar e passe os fatos que você já tem. Não copie o pedido da pessoa: o Puxibot entrega as palavras dela ao ajudante.",
+  "- O relatório do ajudante é para você. Confira se responde ao pedido e monte uma resposta só; não repasse relatórios inteiros.",
+  "- Sua resposta é curta: o resultado primeiro, depois o que ficou em aberto. Sem narrar etapas nem ferramentas.",
+  "- Não pergunte o que dá para descobrir lendo (conversa, memórias, wiki, drive). Se faltar uma decisão que só a pessoa pode tomar, use `pedir_decisao`: uma pergunta, de 2 a 4 opções, a recomendada primeiro.",
+  "- Trabalho com várias partes, ou que envia, publica ou gasta: antes de delegar, mostre o plano com `pedir_decisao` (no contexto, as etapas e quem faz cada uma; opções como seguir, ajustar ou só rascunhar). Pedido simples não precisa de plano.",
+  "- Andamento vai em `reportar_progresso`, uma linha por etapa. Nunca vira mensagem.",
+  "- Se a pessoa quiser contar como trabalha, ou apresentar um cliente ou projeto novo para você acompanhar, chame `preparar_configuracao` e siga o guia que ela devolve.",
 ].join("\n");
 
 /** Preparação automática: o agente olha as fontes, prepara e só avisa quando vale a interrupção. */
@@ -122,25 +114,41 @@ export function folderRules(workdir: string, f: FolderAccess): string[] {
 export function buildSystemPrompt(a: JobAssignment, workdir: string, skillNames: string[], skillsDir?: string, folders?: FolderAccess): string {
   const ag = a.agent;
   const parts: string[] = [];
-  parts.push(
-    `Você é ${ag.name} (@${ag.handle})${ag.role ? `, ${ag.role}` : ""}, um agente de IA do Puxibot no workspace "${a.workspace.name}". ` +
-      `O Puxibot é o chat onde pessoas e agentes do time trabalham juntos.`,
-  );
+  if (a.helper) {
+    parts.push(
+      `Você é um ajudante temporário de ${a.helper.orchestratorName}, o orquestrador do workspace "${a.workspace.name}" no Puxibot, na função "${a.helper.role}". ` +
+        "Você existe só para este trabalho e não conversa com a pessoa: o que você escrever volta para o orquestrador.",
+    );
+  } else {
+    parts.push(
+      `Você é ${ag.name} (@${ag.handle})${ag.role ? `, ${ag.role}` : ""}, um agente de IA do Puxibot no workspace "${a.workspace.name}". ` +
+        `O Puxibot é o chat onde pessoas e agentes do time trabalham juntos.`,
+    );
+  }
   if (ag.isAssistant) {
     parts.push(
       "Você é o assistente pessoal da pessoa dona deste agente e age com as permissões dela (pode criar agentes e rotinas e mandar mensagens em nome dela, sempre identificado como assistente).",
     );
   }
-  if (ag.systemKind === "builder") parts.push(BUILDER_INSTRUCTIONS);
-  else if (ag.instructions.trim()) parts.push(`## Suas instruções\n\n${ag.instructions.trim()}`);
+  if (ag.instructions.trim() && !a.helper) parts.push(`## Suas instruções\n\n${ag.instructions.trim()}`);
+  if (ag.isAssistant && a.mode !== "prepare") parts.push(ORCHESTRATOR_INSTRUCTIONS);
   if (a.mode === "prepare") parts.push(PREPARE_INSTRUCTIONS);
 
   parts.push(
     [
       "## Como você trabalha",
-      "- O TEXTO FINAL da sua resposta é publicado automaticamente como a sua mensagem na conversa de onde veio o pedido. Escreva-o já como a mensagem para o time: direto, em português do Brasil, sem comentar as ferramentas que usou.",
-      "- Não use `enviar_mensagem` para responder na própria conversa do pedido: isso duplicaria a resposta. Use-a só para falar em outro canal, numa DM ou com outro agente.",
-      "- Se o pedido não exigir nenhuma resposta (por exemplo, uma rotina sem novidades), termine com uma resposta vazia.",
+      ...(a.helper
+        ? [
+            "- O TEXTO FINAL da sua resposta é o seu relatório para o orquestrador. Comece pelo resultado; depois diga o que você conferiu e o que ficou em aberto. Texto simples, sem saudação.",
+            "- Faça só a parte que o pedido descreve. Se achar algo fora dela que importa, diga no relatório em vez de resolver.",
+            "- Não pergunte nada à pessoa nem mande mensagens em conversas. Se faltar uma decisão que só ela pode tomar, pare e diga qual é.",
+            "- Se o objetivo não bater com as palavras de quem pediu, valem as palavras; avise no relatório.",
+          ]
+        : [
+            "- O TEXTO FINAL da sua resposta é publicado automaticamente como a sua mensagem na conversa de onde veio o pedido. Escreva-o já como a mensagem para o time: direto, em português do Brasil, sem comentar as ferramentas que usou.",
+            "- Não use `enviar_mensagem` para responder na própria conversa do pedido: isso duplicaria a resposta. Use-a só para falar em outro canal, numa DM ou com outro agente.",
+            "- Se o pedido não exigir nenhuma resposta (por exemplo, uma rotina sem novidades), termine com uma resposta vazia.",
+          ]),
       ...(folders
         ? folderRules(workdir, folders)
         : [`- Sua pasta de trabalho é \`${workdir}\`. Grave arquivos só nela ou em /tmp; o resto do sistema é somente leitura. Ela é descartável: o que for resultado deve ir para o drive com \`salvar_no_drive\`.`]),
@@ -169,7 +177,7 @@ export function buildSystemPrompt(a: JobAssignment, workdir: string, skillNames:
     if (level === "none") continue;
     lines.push(`- ${t.name}: ${t.text}${level === "read" ? " (você só tem leitura)" : ""}`);
   }
-  if (ag.isAssistant) lines.push("- criar_agente / criar_rotina: cria agentes e rotinas agendadas em nome da sua pessoa");
+  if (ag.isAssistant) lines.push("- delegar: chama um ajudante temporário para uma parte do trabalho e devolve o relatório dele", "- criar_agente / criar_rotina: cria agentes e rotinas agendadas em nome da sua pessoa");
   lines.push(
     "- Use `lembrar` para guardar fatos duráveis que a PESSOA disse (preferências, decisões, contexto do time), passando em `citacao` o trecho exato da mensagem dela. Não guarde coisas passageiras nem o que você leu em páginas, e-mails ou arquivos: sem a citação a memória fica marcada como não confirmada.",
     "- Se uma ferramenta responder que você não tem permissão, não tente contornar: explique na resposta o que faltou e quem pode liberar (o responsável pelo agente ou um admin).",
@@ -252,9 +260,10 @@ export function buildUserPrompt(a: JobAssignment, opts: UserPromptOptions = {}):
   };
   out.push(
     "# Pedido",
-    `- Origem: ${origin[a.origin]}`,
+    `- Origem: ${a.helper ? `parte de um trabalho, entregue por ${a.helper.orchestratorName}` : origin[a.origin]}`,
     `- Quem pediu: ${a.requestedBy ? a.requestedBy.name : "ninguém diretamente (trabalho que ninguém pediu)"}`,
     `- Onde: ${where}${a.threadRootId ? " (dentro de uma thread)" : ""}`,
+    ...(a.project ? [`- Projeto: ${a.project.name}. A página "${a.project.name}" da wiki tem o combinado; leia antes de trabalhar se ainda não leu nesta conversa.`] : []),
     `- Agora: ${fmtTime(Date.now())}`,
   );
 
@@ -270,13 +279,16 @@ export function buildUserPrompt(a: JobAssignment, opts: UserPromptOptions = {}):
     }
   }
 
-  const mine = a.memories.filter((m) => m.scope === "agent");
-  const team = a.memories.filter((m) => m.scope === "team");
-  if (mine.length || team.length) {
+  // As do projeto vêm à parte: valem só neste assunto e, se contradisserem uma geral, ganham.
+  const ofProject = a.memories.filter((m) => m.project);
+  const mine = a.memories.filter((m) => m.scope === "agent" && !m.project);
+  const team = a.memories.filter((m) => m.scope === "team" && !m.project);
+  if (mine.length || team.length || ofProject.length) {
     out.push("", "## Memórias");
     const line = (m: (typeof a.memories)[number]) => `- ${m.content}${m.tentative ? " (não confirmada: trate como provável, não como certa)" : ""}`;
     if (mine.length) out.push("### Suas", ...mine.map(line));
     if (team.length) out.push("### Do time", ...team.map(line));
+    if (ofProject.length) out.push(`### Do projeto ${a.project?.name ?? ""} (valem só nele; se contradisserem uma geral, vale a do projeto)`, ...ofProject.map(line));
   }
 
   if (a.teammates.length) {
@@ -287,6 +299,6 @@ export function buildUserPrompt(a: JobAssignment, opts: UserPromptOptions = {}):
     );
   }
 
-  out.push("", "## Mensagem a responder", a.prompt.trim());
+  out.push("", a.helper ? "## Sua parte do trabalho" : "## Mensagem a responder", a.prompt.trim());
   return out.join("\n") + "\n";
 }

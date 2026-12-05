@@ -240,14 +240,14 @@ export async function createPersonalAssistant(ctx: HubCtx, userId: string): Prom
   const handle = await uniqueHandle(db, ctx.wsId, `assistente-${slugify(firstName, 16) || "pessoa"}`);
   const agent = await createAgent(ctx, {
     handle,
-    name: firstName ? `Assistente de ${firstName}` : "Assistente",
-    role: "Assistente pessoal",
-    description: "Secretário pessoal: cria agentes, manda recados, lembra prazos e faz o resumo diário.",
+    name: "Puxi",
+    role: "Orquestrador",
+    description: "Recebe os pedidos, divide o trabalho entre ajudantes, lembra prazos e faz o resumo diário.",
     instructions:
-      "Você é o assistente pessoal de " +
+      "Você trabalha para " +
       (user?.name ?? "uma pessoa do time") +
-      ". Age com as permissões dessa pessoa: pode criar agentes, mandar recados e lembrar prazos. " +
-      "Sempre deixe claro que a ação veio do assistente. Responda em português, de forma curta e direta.",
+      " e age com as permissões dessa pessoa. " +
+      "Sempre deixe claro que a ação veio de você, não dela. Responda em português, de forma curta e direta.",
     ownerUserId: userId,
     isAssistant: true,
     accessMode: "owner",

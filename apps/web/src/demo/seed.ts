@@ -34,7 +34,6 @@ export function seed(): DemoDb {
     budgetRunsMonth: 200,
     selfStartPolicy: "ask",
       trustMode: "ask",
-      systemKind: null,
       learnSkills: true,
     maxConcurrentJobs: 2,
     maxPrsPerHour: 3,
@@ -256,6 +255,7 @@ export function seed(): DemoDb {
       { id: "run_diego", userId: U.diego, name: "wsl-diego", platform: "linux", clis: [{ cli: "codex", version: "0.61.0", loggedIn: true }], isolation: "sandbox", online: false, lastSeenAt: now - 2 * DAY },
     ],
     approvals: [
+      { id: "apr_seed_3", agentId: A.assist, jobId: null, kind: "decision", title: "Como sigo com a proposta da Padaria Sol?", details: "1. Pesquisa: levantar os pedidos do ano\n2. Redação: montar a proposta em PDF\n3. Envio: mandar por e-mail ao dono", approverUserId: U.ana, status: "pending", decidedBy: null, decidedAt: null, decisionNote: null, createdAt: now - 4 * MIN, decision: { options: [{ title: "Seguir com o plano", detail: "Faço as três etapas e te aviso quando enviar." }, { title: "Só rascunhar", detail: "Paro antes do envio e te mostro a proposta." }, { title: "Só a pesquisa" }], recommended: 1, chosen: null } },
       { id: "apr_seed_1", agentId: A.tito, jobId: null, kind: "action", title: "Tito quer fazer merge do PR #131 na main", details: "Testes passando. Mudança em 4 arquivos do login.", approverUserId: U.ana, status: "pending", decidedBy: null, decidedAt: null, decisionNote: null, createdAt: now - 70 * MIN },
       { id: "apr_seed_2", agentId: A.lia, jobId: null, kind: "job_start", title: "Lia quer começar a rotina \"Posts da semana\"", details: "Rotina agendada para toda segunda às 9h.", approverUserId: U.ana, status: "pending", decidedBy: null, decidedAt: null, decisionNote: null, createdAt: now - 3 * HOUR },
     ],

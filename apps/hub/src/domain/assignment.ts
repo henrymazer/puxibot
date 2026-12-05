@@ -1,3 +1,4 @@
+import { jobProject } from "./projects";
 import { BROWSER_TOOL, type JobAssignment, type JobContextMessage, type ToolLevel } from "@puxibot/shared";
 import { JOB_CONTEXT_MESSAGES, JOB_TIMEOUT_MS, type AppEnv } from "../env";
 import { all, first, parseJson } from "../lib/db";
@@ -12,7 +13,9 @@ import type { ConnectorRow, JobRow, MessageRow } from "./rows";
 
 
 /** Chave para o runner retomar a sessão da CLI: mesmo agente + mesmo canal/thread. */
-export function sessionKey(job: Pick<JobRow, "agent_id" | "channel_id" | "thread_root_id">): string {
+export function sessionKey(job: Pick<JobRow, "agent_id" | "channel_id" | "thread_root_id" | "id" | "helper_role">): string {
+  // Ajudante temporário nunca retoma sessão: cada um começa do zero.
+  if (job.helper_role) return `${job.agent_id}:helper:${job.id}`;
   return `${job.agent_id}:${job.channel_id ?? "none"}:${job.thread_root_id ?? "main"}`;
 }
 
@@ -26,6 +29,7 @@ export async function buildAssignment(env: AppEnv, job: JobRow, hubUrl: string):
     toolPerms(db, job.agent_id),
   ]);
 
+  const project = await jobProject(db, wsId, job);
   const [skills, memories, teammates, requester, channel] = await Promise.all([
     all<{ name: string; description: string; body: string; kind: string | null }>(
       db,
@@ -34,13 +38,16 @@ export async function buildAssignment(env: AppEnv, job: JobRow, hubUrl: string):
       wsId,
       job.agent_id,
     ),
-    all<{ scope: "agent" | "team"; content: string; id: string; source: string; status: string | null }>(
+    // As gerais entram sempre; as de projeto, só no assunto com o rótulo dele.
+    all<{ scope: "agent" | "team"; content: string; id: string; source: string; status: string | null; project_id: string | null }>(
       db,
-      `SELECT scope, content, id, source, status FROM memories
+      `SELECT scope, content, id, source, status, project_id FROM memories
        WHERE workspace_id = ? AND (scope = 'team' OR (scope = 'agent' AND agent_id = ?))
+         AND (project_id IS NULL OR project_id = ?)
        ORDER BY updated_at DESC LIMIT 200`,
       wsId,
       job.agent_id,
+      project?.id ?? "",
     ),
     all<{ handle: string; name: string; role: string | null }>(
       db,
@@ -122,21 +129,23 @@ export async function buildAssignment(env: AppEnv, job: JobRow, hubUrl: string):
       name: agent.name,
       role: agent.role,
       instructions: agent.instructions,
-      isAssistant: agent.is_assistant === 1,
+      // Ajudante roda com o agente orquestrador, mas sem o papel (e as ferramentas) de assistente.
+      isAssistant: agent.is_assistant === 1 && !job.helper_role,
       preferredCli: agent.preferred_cli,
       preferredModel: agent.preferred_model,
       toolPerms: perms,
       skills: skills.map((s) => ({ name: s.name, description: s.description, body: s.body, ...(s.kind === "learned" ? { learned: true } : {}) })),
       learnSkills: agent.learn_skills !== 0,
-      systemKind: agent.system_kind === "builder" ? "builder" : null,
     },
     mode: job.mode ?? null,
     replyVia: job.reply_via ?? null,
     origin: job.origin,
     parentJobId: job.parent_job_id,
+    helper: job.helper_role ? { role: job.helper_role, orchestratorName: agent.name } : null,
     requestedBy: requester ? { userId: requester.id, name: requester.name } : null,
     channel: channel ? { id: channel.id, kind: channel.kind, name: channel.name } : null,
     threadRootId: job.thread_root_id,
+    project: project ? { id: project.id, name: project.name } : null,
     prompt: job.prompt,
     context,
     // A revisão automática só apaga o que não foi escrito por uma pessoa.
@@ -146,8 +155,9 @@ export async function buildAssignment(env: AppEnv, job: JobRow, hubUrl: string):
       id: m.id,
       removable: m.source !== "user",
       ...(m.status === "tentative" ? { tentative: true } : {}),
+      ...(m.project_id ? { project: true } : {}),
     })),
-    teammates,
+    teammates: job.helper_role ? [] : teammates,
     connectors,
     vault,
     sessionKey: sessionKey(job),

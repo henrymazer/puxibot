@@ -1,7 +1,10 @@
 /**
- * Plano do agente criador: a estrutura que ele propõe a partir da conversa (canais, agentes, skills,
+ * Plano de configuração: o que o orquestrador propõe depois que a pessoa conta como trabalha (skills,
  * rotinas, páginas da wiki, memórias do time e conectores necessários). O agente só propõe; quem cria
  * é o hub, de uma vez, depois que a pessoa revisa e aprova.
+ *
+ * `channels` e `agents` vêm do antigo agente criador. O orquestrador não os propõe: ele chama
+ * ajudantes temporários, e o que o plano cria fica com ele.
  */
 import { z } from "zod";
 
@@ -21,6 +24,11 @@ export const SETUP_LIMITS = { channels: 12, agents: 10, skills: 12, routines: 12
 export const setupPlanSchema = z.object({
   /** Uma ou duas frases: o que esta estrutura resolve. */
   summary: z.string().trim().min(1).max(600),
+  /**
+   * Nome do projeto (cliente, frente de trabalho) a que este plano pertence. Com ele, ao aplicar: a página
+   * do projeto é criada na wiki, as memórias do plano ficam no projeto e o assunto da conversa ganha o rótulo.
+   */
+  project: z.string().trim().min(1).max(120).optional(),
   channels: z
     .array(z.object({ name: channelName, section: z.string().trim().max(40).optional(), topic: z.string().trim().max(200).optional() }))
     .max(SETUP_LIMITS.channels)
@@ -50,7 +58,8 @@ export const setupPlanSchema = z.object({
   routines: z
     .array(
       z.object({
-        agent: handle,
+        /** Agente do plano que roda a rotina. Sem ele, quem roda é o orquestrador da pessoa. */
+        agent: handle.optional(),
         name: z.string().trim().min(1).max(100),
         prompt: z.string().trim().min(1).max(4000),
         cron: z.string().trim().min(1).max(120),
@@ -83,7 +92,7 @@ export type SetupPlan = z.output<typeof setupPlanSchema>;
 
 /** Resultado de aplicar um plano. */
 export interface SetupApplyResult {
-  created: { channels: string[]; agents: string[]; skills: string[]; routines: string[]; wikiPages: string[]; memories: number };
+  created: { channels: string[]; agents: string[]; skills: string[]; routines: string[]; wikiPages: string[]; memories: number; /** Projeto do plano (criado ou reaproveitado). */ project?: string | null };
   /** O que já existia (mesmo nome) ou não pôde ser criado, com o motivo. Nada existente é alterado. */
   skipped: { kind: "channel" | "agent" | "skill" | "routine" | "wikiPage" | "memory"; name: string; reason: string }[];
   /** Conexões que a pessoa ainda precisa fazer, e que agentes esperam por elas. */

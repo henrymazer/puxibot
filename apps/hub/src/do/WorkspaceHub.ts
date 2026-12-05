@@ -876,14 +876,15 @@ export class WorkspaceHub extends DurableObject<AppEnv> {
     const runners = this.readyRunners();
     const runnerLoad = new Map<string, number>();
     const agentLoad = new Map<string, number>();
-    const active = await all<{ runner_id: string | null; agent_id: string }>(
+    const active = await all<{ runner_id: string | null; agent_id: string; helper_role: string | null }>(
       db,
-      "SELECT runner_id, agent_id FROM jobs WHERE workspace_id = ? AND status IN ('assigned','running')",
+      "SELECT runner_id, agent_id, helper_role FROM jobs WHERE workspace_id = ? AND status IN ('assigned','running')",
       wsId,
     );
     for (const a of active) {
       if (a.runner_id) runnerLoad.set(a.runner_id, (runnerLoad.get(a.runner_id) ?? 0) + 1);
-      agentLoad.set(a.agent_id, (agentLoad.get(a.agent_id) ?? 0) + 1);
+      // Ajudante roda com o agente do pai, que está parado esperando por ele: não ocupa a vaga do agente.
+      if (!a.helper_role) agentLoad.set(a.agent_id, (agentLoad.get(a.agent_id) ?? 0) + 1);
     }
     const agents = new Map<string, AgentRow | null>();
     const ctx = this.domainCtx(wsId);
@@ -925,7 +926,7 @@ export class WorkspaceHub extends DurableObject<AppEnv> {
         continue;
       }
       if (job.waiting_for_runner === 1) await this.setWaitingForRunner(ctx, job, false);
-      if ((agentLoad.get(agent.id) ?? 0) >= agent.max_concurrent_jobs) continue;
+      if (!job.helper_role && (agentLoad.get(agent.id) ?? 0) >= agent.max_concurrent_jobs) continue;
       // Job filho vai ao runner do pai mesmo acima da capacidade (o pai está parado esperando por ele).
       const chosen = eligible.find(
         (r) => (runnerLoad.get(r.att.runnerId) ?? 0) < r.att.capacity + (r.att.runnerId === parentRunnerId ? CHILD_JOB_EXTRA_CAPACITY : 0),
@@ -945,7 +946,7 @@ export class WorkspaceHub extends DurableObject<AppEnv> {
       );
       if (claimed === 0) continue;
       runnerLoad.set(chosen.att.runnerId, (runnerLoad.get(chosen.att.runnerId) ?? 0) + 1);
-      agentLoad.set(agent.id, (agentLoad.get(agent.id) ?? 0) + 1);
+      if (!job.helper_role) agentLoad.set(agent.id, (agentLoad.get(agent.id) ?? 0) + 1);
       const assigned = (await getJobRow(db, wsId, job.id))!;
       try {
         const assignment = await buildAssignment(this.env, assigned, publicUrl(this.env, chosen.att.origin));

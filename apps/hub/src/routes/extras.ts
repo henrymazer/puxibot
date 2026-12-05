@@ -44,7 +44,6 @@ extraRoutes.post("/chat-links", async (c) => {
   const body = await readBody(c, z.object({ provider: z.enum(["telegram", "whatsapp"]), agentId: z.string().min(1) }));
   if (!providerConfigured(c.env, body.provider)) throw notFound("Este canal não está configurado neste hub.");
   const agent = await requireAgentRow(c.env.DB, c.get("wsId"), body.agentId);
-  if (agent.system_kind === "builder") throw badRequest("O agente criador conversa só pela interface.");
   if (!(await canTalkTo(c.env.DB, agent, c.get("userId")))) throw forbidden(`Você não tem permissão para falar com ${agent.name}.`);
   const row = await createChatLink(c.env.DB, { userId: c.get("userId"), provider: body.provider, workspaceId: c.get("wsId"), agentId: agent.id });
   return c.json(await chatLinkDTO(c.env, body.provider, row), 201);

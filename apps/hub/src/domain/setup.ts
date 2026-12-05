@@ -1,6 +1,7 @@
 /**
- * Agente criador: conversa com a pessoa, propõe a estrutura do time (plano) e o hub cria tudo de uma vez
- * depois que ela revisa. O agente nunca cria nada: só entrega o plano por `propor_estrutura`.
+ * Plano de configuração: a pessoa conta ao orquestrador como trabalha, ele propõe um plano e o hub cria
+ * tudo de uma vez depois que ela revisa. O agente nunca cria nada: só entrega o plano por
+ * `propor_configuracao`. Rotinas, skills e conectores sem agente no plano ficam com o orquestrador.
  *
  * Aplicar um plano só acrescenta. O que já existe com o mesmo nome é reaproveitado ou pulado, nunca
  * alterado nem apagado. Os conectores não são criados aqui (precisam de credencial, que não passa pelo
@@ -11,10 +12,11 @@ import { all, first, newId, parseJson, run, stmt } from "../lib/db";
 import { badRequest } from "../lib/errors";
 import { cronProblem } from "../lib/cron";
 import { userActor } from "./actor";
-import { createAgent, publishAgent, uniqueHandle, slugify } from "./agents";
+import { createAgent, createPersonalAssistant, publishAgent } from "./agents";
 import { addChannelMemberStmt, canSeeChannel, findOrCreateDm, publishChannel } from "./channels";
 import type { HubCtx } from "./context";
 import { createMemory } from "./memories";
+import { ensureProject, setTopicProject } from "./projects";
 import { DEFAULT_TIMEZONE, insertRoutine } from "./routines";
 import type { AgentRow, ChannelRow } from "./rows";
 import { createPage, findPageByTitle } from "./wiki";
@@ -44,36 +46,11 @@ export function toSetupPlanDTO(r: SetupPlanRow): SetupPlanDTO {
   };
 }
 
-const BUILDER_PERMS: Record<string, "none" | "read" | "write"> = { messages: "read", agents: "read", memory: "none", tasks: "none", wiki: "read", drive: "none" };
-
-/** Agente criador da pessoa (um por pessoa em cada workspace) e a DM com ele. */
-export async function ensureBuilder(ctx: HubCtx, userId: string): Promise<{ agent: AgentDTO; channelId: string }> {
-  const db = ctx.env.DB;
-  let row = await first<AgentRow>(db, "SELECT * FROM agents WHERE workspace_id = ? AND owner_user_id = ? AND system_kind = 'builder'", ctx.wsId, userId);
-  if (!row) {
-    const user = await first<{ name: string }>(db, "SELECT name FROM users WHERE id = ?", userId);
-    const firstName = (user?.name ?? "").trim().split(/\s+/)[0] ?? "";
-    const handle = await uniqueHandle(db, ctx.wsId, `criador-${slugify(firstName, 16) || "time"}`);
-    const created = await createAgent(ctx, {
-      handle,
-      name: "Criador",
-      role: "Monta a estrutura do time",
-      description: "Entende como o seu trabalho funciona e propõe canais, agentes, rotinas e conexões. Você revisa e cria com um clique.",
-      instructions: "",
-      ownerUserId: userId,
-      accessMode: "owner",
-      avatarColor: "#0ea5e9",
-    });
-    await db.batch([
-      stmt(db, "UPDATE agents SET system_kind = 'builder', learn_skills = 0, agents_can_consult = 0, callable_agents_mode = 'none' WHERE workspace_id = ? AND id = ?", ctx.wsId, created.id),
-      ...Object.entries(BUILDER_PERMS).map(([tool, level]) =>
-        stmt(db, "INSERT INTO agent_tool_perms (agent_id, tool, level) VALUES (?, ?, ?) ON CONFLICT (agent_id, tool) DO UPDATE SET level = excluded.level", created.id, tool, level),
-      ),
-    ]);
-    row = (await first<AgentRow>(db, "SELECT * FROM agents WHERE workspace_id = ? AND id = ?", ctx.wsId, created.id))!;
-  }
-  const { channel } = await findOrCreateDm(db, ctx.wsId, { type: "user", id: userId }, { type: "agent", id: row.id }, userId);
-  return { agent: await publishAgent(ctx, row.id), channelId: channel.id };
+/** Quem conduz a configuração: o orquestrador da pessoa, na conversa que ela já tem com ele. */
+export async function ensureSetupGuide(ctx: HubCtx, userId: string): Promise<{ agent: AgentDTO; channelId: string }> {
+  const agent = await createPersonalAssistant(ctx, userId);
+  const { channel } = await findOrCreateDm(ctx.env.DB, ctx.wsId, { type: "user", id: userId }, { type: "agent", id: agent.id }, userId);
+  return { agent, channelId: channel.id };
 }
 
 /** Plano mais recente da pessoa que ainda interessa: o rascunho, ou o último aplicado. */
@@ -114,13 +91,13 @@ export function validatePlan(raw: unknown): SetupPlan {
     for (const c of a.connectors) if (!connectors.has(c.toLowerCase())) throw badRequest(`Plano inválido: o agente @${a.handle} usa o conector "${c}", que não está em connectors.`);
   }
   for (const r of plan.routines) {
-    if (!handles.has(r.agent)) throw badRequest(`Plano inválido: a rotina "${r.name}" é de @${r.agent}, que não está em agents.`);
+    if (r.agent && !handles.has(r.agent)) throw badRequest(`Plano inválido: a rotina "${r.name}" é de @${r.agent}, que não está em agents.`);
     const problem = cronProblem(r.cron, r.timezone ?? DEFAULT_TIMEZONE);
     if (problem) throw badRequest(`Plano inválido: rotina "${r.name}": ${problem}`);
   }
   for (const c of plan.connectors) if (c.catalogId && !catalogApp(c.catalogId)) throw badRequest(`Plano inválido: "${c.catalogId}" não está no catálogo; para um serviço fora dele, deixe catalogId vazio.`);
-  if (plan.agents.length + plan.channels.length + plan.routines.length + plan.wikiPages.length + plan.skills.length === 0) {
-    throw badRequest("Plano vazio: proponha ao menos um agente, canal, rotina, skill ou página.");
+  if (!plan.project && plan.agents.length + plan.channels.length + plan.routines.length + plan.wikiPages.length + plan.skills.length + plan.memories.length + plan.connectors.length === 0) {
+    throw badRequest("Plano vazio: proponha ao menos uma memória, página, rotina, skill ou conexão.");
   }
   return plan;
 }
@@ -157,6 +134,8 @@ export async function saveDraft(ctx: HubCtx, input: { userId: string; agentId: s
 /**
  * Cria o que o plano descreve. Ordem: canais, skills, agentes (com skills e canais), rotinas, wiki,
  * memórias; por fim, conectores que a pessoa já tem são liberados e os que faltam viram pendência.
+ * O que não aponta para um agente do plano (rotina sem `agent`, skill ou conector que nenhum agente
+ * usa) fica com o orquestrador da pessoa.
  */
 export async function applyPlan(ctx: HubCtx, row: SetupPlanRow, userId: string, isAdmin: boolean): Promise<SetupPlanDTO> {
   const db = ctx.env.DB;
@@ -168,6 +147,7 @@ export async function applyPlan(ctx: HubCtx, row: SetupPlanRow, userId: string, 
     pendingConnectors: [],
   };
   const skip = (kind: SetupApplyResult["skipped"][number]["kind"], name: string, reason: string) => result.skipped.push({ kind, name, reason });
+  const puxi = await first<{ id: string; name: string }>(db, "SELECT id, name FROM agents WHERE workspace_id = ? AND owner_user_id = ? AND is_assistant = 1", ctx.wsId, userId);
 
   // Canais: os do plano e os que só aparecem nos agentes ou nas rotinas.
   const wanted = new Map(plan.channels.map((c) => [c.name, c]));
@@ -253,11 +233,25 @@ export async function applyPlan(ctx: HubCtx, row: SetupPlanRow, userId: string, 
   }
   for (const ch of channels.values()) await publishChannel(ctx, ch);
 
-  // Rotinas: só para agentes criados agora.
+  // Skills que nenhum agente do plano usa ficam com o orquestrador (inclusive as reaproveitadas).
+  if (puxi) {
+    const loose = plan.skills.filter((s) => !plan.agents.some((a) => a.skills.some((x) => x.toLowerCase() === s.name.toLowerCase())));
+    const statements = loose.map((s) => skillIds.get(s.name.toLowerCase())).filter((x): x is string => !!x).map((sid) => stmt(db, "INSERT OR IGNORE INTO agent_skills (agent_id, skill_id) VALUES (?, ?)", puxi.id, sid));
+    if (statements.length) {
+      await db.batch(statements);
+      await publishAgent(ctx, puxi.id);
+    }
+  }
+
+  // Rotinas: do orquestrador, ou de um agente criado agora.
   for (const r of plan.routines) {
-    const agent = agentIds.get(r.agent);
+    const agent = r.agent ? agentIds.get(r.agent) : puxi;
     if (!agent) {
-      skip("routine", r.name, `o agente @${r.agent} não foi criado`);
+      skip("routine", r.name, r.agent ? `o agente @${r.agent} não foi criado` : "você não tem um orquestrador neste workspace");
+      continue;
+    }
+    if (await first(db, "SELECT 1 AS one FROM routines WHERE workspace_id = ? AND agent_id = ? AND name = ? COLLATE NOCASE", ctx.wsId, agent.id, r.name)) {
+      skip("routine", r.name, "já existe uma rotina com esse nome; nada nela foi alterado");
       continue;
     }
     const channel = r.channel ? channels.get(r.channel) : undefined;
@@ -281,12 +275,21 @@ export async function applyPlan(ctx: HubCtx, row: SetupPlanRow, userId: string, 
 
   // Wiki e memórias do time: quem assina é a pessoa, que revisou e aprovou o texto.
   const actor = userActor(userId, isAdmin);
+  // Plano de um projeto: a página dele nasce com o resumo, e o assunto em que o plano foi proposto ganha o rótulo.
+  let projectId: string | null = null;
+  if (plan.project) {
+    const { project } = await ensureProject(ctx, actor, plan.project, `# ${plan.project}\n\n${plan.summary}\n`);
+    projectId = project.id;
+    result.created.project = project.name;
+    const job = row.job_id ? await first<{ thread_root_id: string | null }>(db, "SELECT thread_root_id FROM jobs WHERE workspace_id = ? AND id = ?", ctx.wsId, row.job_id) : null;
+    if (job?.thread_root_id) await setTopicProject(ctx, job.thread_root_id, project.id).catch(() => undefined);
+  }
   for (const w of plan.wikiPages) {
     if (await findPageByTitle(db, ctx.wsId, w.title)) {
       skip("wikiPage", w.title, "já existe uma página com esse título; nada nela foi alterado");
       continue;
     }
-    await createPage(ctx, actor, { title: w.title, body: w.body, note: "Criada pelo agente criador, aprovada na revisão do plano." });
+    await createPage(ctx, actor, { title: w.title, body: w.body, note: "Proposta por um agente, aprovada na revisão do plano." });
     result.created.wikiPages.push(w.title);
   }
   const knownMemories = new Set((await all<{ content: string }>(db, "SELECT content FROM memories WHERE workspace_id = ? AND scope = 'team'", ctx.wsId)).map((m) => m.content.trim().toLowerCase()));
@@ -296,7 +299,7 @@ export async function applyPlan(ctx: HubCtx, row: SetupPlanRow, userId: string, 
       continue;
     }
     knownMemories.add(content.trim().toLowerCase());
-    await createMemory(db, ctx.wsId, actor, { scope: "team", agentId: null, content, source: "user", status: "confirmed" });
+    await createMemory(db, ctx.wsId, actor, { scope: "team", agentId: null, content, source: "user", status: "confirmed", projectId });
     result.created.memories += 1;
   }
 
@@ -306,6 +309,8 @@ export async function applyPlan(ctx: HubCtx, row: SetupPlanRow, userId: string, 
       .filter((a) => a.connectors.some((x) => x.toLowerCase() === (c.catalogId ?? "").toLowerCase() || x.toLowerCase() === c.name.toLowerCase()))
       .map((a) => agentIds.get(a.handle))
       .filter((x): x is { id: string; name: string } => !!x);
+    // Conector que nenhum agente do plano usa: quem vai usar é o orquestrador.
+    if (puxi && !plan.agents.some((a) => a.connectors.some((x) => x.toLowerCase() === (c.catalogId ?? "").toLowerCase() || x.toLowerCase() === c.name.toLowerCase()))) users.push(puxi);
     const mine = c.catalogId
       ? await first<{ id: string }>(db, "SELECT id FROM connectors WHERE workspace_id = ? AND owner_user_id = ? AND catalog_id = ?", ctx.wsId, userId, c.catalogId)
       : await first<{ id: string }>(db, "SELECT id FROM connectors WHERE workspace_id = ? AND owner_user_id = ? AND name = ? COLLATE NOCASE", ctx.wsId, userId, c.name);

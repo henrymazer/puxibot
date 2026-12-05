@@ -1,6 +1,7 @@
 /**
- * Agente criador: de um lado a conversa, do outro o plano que ele propõe. A pessoa revisa, tira o que
- * não quer, cria tudo com um clique e depois faz as conexões que os agentes precisam, guiada pela tela.
+ * Contar como você trabalha: de um lado a conversa com o orquestrador, do outro o plano que ele propõe
+ * (memórias, wiki, rotinas, skills e conexões). A pessoa revisa, tira o que não quer, cria tudo com um
+ * clique e depois faz as conexões, guiada pela tela. Planos antigos podem trazer agentes e canais.
  * O agente nunca cria nada: quem cria é o hub, quando a pessoa clica.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -40,7 +41,7 @@ export function SetupPage() {
       try {
         const session = await api.openSetupSession(ws);
         const st = useWorkspace.getState();
-        // O agente criador e a conversa com ele podem ainda não estar na memória da tela.
+        // O agente e a conversa com ele podem ainda não estar na memória da tela.
         if (!st.agents[session.agentId]) st.upsertAgent(await api.getAgent(ws, session.agentId));
         const channel = await st.openDm({ type: "agent", id: session.agentId });
         useWorkspace.setState({ setupPlan: session.plan });
@@ -65,7 +66,7 @@ export function SetupPage() {
     const changed = seenDraft.current !== draftId;
     seenDraft.current = draftId;
     if (!first && changed && draftId && view === "chat" && window.matchMedia("(max-width: 1023px)").matches) {
-      toast.success("O criador propôs um plano. Toque em “Plano” para revisar.");
+      toast.success("O Puxi propôs um plano. Toque em “Plano” para revisar.");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftId, channelId]);
@@ -73,9 +74,9 @@ export function SetupPage() {
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
       <PageHeader
-        title="Montar com o criador"
+        title="Contar como você trabalha"
         icon={<Wand2 className="size-5" />}
-        subtitle="Conte como você trabalha; ele propõe o time e você decide o que criar"
+        subtitle="Você conta; o Puxi propõe o que guardar e você decide o que criar"
         actions={
           <div role="tablist" aria-label="O que mostrar" className="inline-flex rounded-md border border-line bg-surface-2 p-0.5 lg:hidden">
             {(["chat", "plan"] as const).map((v) => (
@@ -97,10 +98,10 @@ export function SetupPage() {
       {error ? (
         <ErrorState message={error} onRetry={() => void open()} className="mt-16" />
       ) : !channelId ? (
-        <LoadingState label="Chamando o criador…" className="flex-1" />
+        <LoadingState label="Abrindo a conversa com o Puxi…" className="flex-1" />
       ) : (
         <div className="flex min-h-0 flex-1">
-          <section className={cn("flex min-w-0 flex-1 flex-col bg-bg", view !== "chat" && "max-lg:hidden")} aria-label="Conversa com o criador">
+          <section className={cn("flex min-w-0 flex-1 flex-col bg-bg", view !== "chat" && "max-lg:hidden")} aria-label="Conversa com o Puxi">
             <SetupChat channelId={channelId} online={online} />
           </section>
           <aside
@@ -136,7 +137,7 @@ function SetupChat({ channelId, online }: { channelId: string; online: boolean }
     <>
       {!online && (
         <p className="border-b border-line bg-warning-soft px-4 py-2 text-sm text-warning" role="status">
-          Seu computador não está ligado: o criador responde assim que ele ligar.{" "}
+          Seu computador não está ligado: o Puxi responde assim que ele ligar.{" "}
           <Link to={paths.settings(ws, "computadores")} className="font-medium underline">
             Ligar o computador
           </Link>
@@ -158,7 +159,7 @@ function SetupChat({ channelId, online }: { channelId: string; online: boolean }
           footerKey={footerKey}
         />
       )}
-      <Composer channel={channel} autoFocus placeholder="Conte como o seu trabalho funciona hoje e o que você quer dos agentes" />
+      <Composer channel={channel} autoFocus placeholder="Conte como o seu trabalho funciona hoje, ou fale de um cliente ou projeto novo" />
     </>
   );
 }
@@ -172,16 +173,16 @@ function ChatIntro({ empty }: { empty: boolean }) {
         <h2 className="text-lg font-semibold text-ink">Como funciona</h2>
       </div>
       <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-sm text-muted">
-        <li>Você conta o que o time faz, quem cuida de quê e que ferramentas usa.</li>
-        <li>O criador faz poucas perguntas e propõe canais, agentes, rotinas e conexões.</li>
+        <li>Você conta o que faz, para quem e que ferramentas usa. Vale para o negócio todo ou para um cliente ou projeto novo.</li>
+        <li>O Puxi faz poucas perguntas e propõe o que guardar: fatos do negócio, páginas da wiki, rotinas e conexões.</li>
         <li>Você revisa o plano ao lado, tira o que não quiser e clica em criar.</li>
         <li>Por fim, a tela guia a conexão de cada ferramenta externa. Senhas e tokens nunca passam pela conversa.</li>
       </ol>
       <p className="mt-4 flex items-start gap-2 rounded-md bg-surface-2 px-3 py-2 text-sm text-muted">
         <Lightbulb className="mt-0.5 size-4 shrink-0" aria-hidden />
         <span>
-          Exemplo: “Somos uma agência de três pessoas. Eu cuido do atendimento, a Ana dos anúncios da Meta e o Caio dos textos. Quero ajuda com o relatório semanal de campanhas e com os
-          pedidos que chegam dos clientes.”
+          Exemplo: “Tenho uma agência pequena. Atendo cinco clientes, faço os anúncios da Meta e os relatórios numa planilha. Quero ajuda com o relatório semanal de campanhas e com os
+          pedidos que chegam por e-mail.”
         </span>
       </p>
     </div>
@@ -201,7 +202,7 @@ function PlanPanel({ plan, fromGuide, onBackToChat }: { plan: SetupPlanDTO | nul
     return (
       <div className="px-5 py-8">
         <h2 className="text-base font-semibold">O plano aparece aqui</h2>
-        <p className="mt-2 text-sm text-muted">Quando o criador tiver o suficiente, ele propõe a estrutura e ela aparece nesta coluna para você revisar. Nada é criado antes de você clicar.</p>
+        <p className="mt-2 text-sm text-muted">Quando o Puxi tiver o suficiente, ele propõe um plano e ele aparece nesta coluna para você revisar. Nada é criado antes de você clicar.</p>
       </div>
     );
   }
@@ -231,7 +232,7 @@ function PlanPanel({ plan, fromGuide, onBackToChat }: { plan: SetupPlanDTO | nul
       useWorkspace.setState({ setupPlan: applied });
       // Agentes e canais novos chegam pelo tempo real; a recarga garante a lista completa.
       void useWorkspace.getState().resync();
-      toast.success("Estrutura criada.");
+      toast.success("Plano criado.");
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -261,10 +262,16 @@ function PlanPanel({ plan, fromGuide, onBackToChat }: { plan: SetupPlanDTO | nul
           <Badge tone="primary">rascunho</Badge>
         </div>
         <p className="mt-1 text-sm text-ink">{p.summary}</p>
+        {p.project && (
+          <p className="mt-1 text-sm text-muted">
+            Projeto <span className="font-medium text-ink">{p.project}</span>: cria a página dele na wiki, guarda as memórias deste plano só nele e põe o rótulo neste assunto.
+          </p>
+        )}
         <p className="mt-1 text-xs text-muted">Vai criar {planSummary(p)}. O que já existir com o mesmo nome é mantido como está.</p>
       </div>
 
-      <PlanList title="Agentes" empty="Nenhum agente no plano.">
+      {p.agents.length > 0 && (
+      <PlanList title="Agentes">
         {p.agents.map((a, i) => (
           <PlanItem
             key={a.handle}
@@ -302,6 +309,7 @@ function PlanPanel({ plan, fromGuide, onBackToChat }: { plan: SetupPlanDTO | nul
           </PlanItem>
         ))}
       </PlanList>
+      )}
 
       {p.channels.length > 0 && (
         <PlanList title="Canais">
@@ -319,7 +327,7 @@ function PlanPanel({ plan, fromGuide, onBackToChat }: { plan: SetupPlanDTO | nul
             <PlanItem
               key={`${r.agent}:${r.name}`}
               title={r.name}
-              subtitle={`@${r.agent}${r.channel ? ` · publica em #${r.channel}` : ""}`}
+              subtitle={`${r.agent ? `@${r.agent}` : "Puxi"}${r.channel ? ` · publica em #${r.channel}` : ""}`}
               onRemove={() => remove("routines", i)}
               disabled={locked}
               removeLabel={`Tirar a rotina ${r.name} do plano`}
@@ -363,7 +371,7 @@ function PlanPanel({ plan, fromGuide, onBackToChat }: { plan: SetupPlanDTO | nul
       )}
 
       {p.connectors.length > 0 && (
-        <PlanList title="Conexões que os agentes vão precisar">
+        <PlanList title="Conexões necessárias">
           {p.connectors.map((c, i) => (
             <PlanItem
               key={c.catalogId ?? c.name}
@@ -381,7 +389,7 @@ function PlanPanel({ plan, fromGuide, onBackToChat }: { plan: SetupPlanDTO | nul
       )}
 
       <InlineError message={error} />
-      {!canCreate && <p className="text-sm text-muted">O plano ficou vazio. Peça ao criador uma nova proposta ou descarte este rascunho.</p>}
+      {!canCreate && <p className="text-sm text-muted">O plano ficou vazio. Peça ao Puxi uma nova proposta ou descarte este rascunho.</p>}
       <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-end gap-2 border-t border-line bg-surface px-4 py-3 md:-mx-5 md:px-5">
         <Button variant="ghost" disabled={locked} onClick={() => setDiscarding(true)}>
           Descartar
@@ -526,6 +534,7 @@ function ResultPanel({ plan, result, fromGuide, onMore }: { plan: SetupPlanDTO; 
   }, [ws, myUserId]);
   const created = result.created;
   const lines: [string, string[]][] = [
+    ["Projeto", created.project ? [created.project] : []],
     ["Agentes", created.agents],
     ["Canais", created.channels.map((c) => `#${c}`)],
     ["Rotinas", created.routines],
@@ -574,9 +583,9 @@ function ResultPanel({ plan, result, fromGuide, onMore }: { plan: SetupPlanDTO; 
     <div className="flex flex-col gap-4 px-4 py-5 md:px-5">
       <div>
         <p className="flex items-center gap-2 text-base font-semibold text-success" role="status">
-          <CheckCircle2 className="size-5" aria-hidden /> Estrutura criada
+          <CheckCircle2 className="size-5" aria-hidden /> Plano criado
         </p>
-        <p className="mt-1 text-sm text-muted">Você é o responsável pelos agentes novos e pode mudar tudo no perfil de cada um.</p>
+        <p className="mt-1 text-sm text-muted">O Puxi já conta com isso nos próximos pedidos. Você muda tudo depois na Biblioteca e nos Ajustes.</p>
       </div>
       <Card>
         <dl className="flex flex-col gap-2 text-sm">
@@ -649,7 +658,7 @@ function ResultPanel({ plan, result, fromGuide, onMore }: { plan: SetupPlanDTO; 
                   </div>
                   {c.connectorId && c.agentIds.length > 0 && (
                     <p className="mt-2 text-xs text-muted">
-                      Você já tinha esta conexão; os agentes do plano foram liberados.{" "}
+                      Você já tinha esta conexão; ela foi liberada para quem vai usar.{" "}
                       <button type="button" className="font-medium underline" disabled={granting === i} onClick={() => void grantExisting(i)}>
                         Liberar de novo
                       </button>
@@ -673,9 +682,9 @@ function ResultPanel({ plan, result, fromGuide, onMore }: { plan: SetupPlanDTO; 
 
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
         <Button variant="ghost" onClick={onMore}>
-          Montar mais
+          Contar mais
         </Button>
-        <Button onClick={() => navigate(paths.team(ws))}>Ver a equipe</Button>
+        <Button onClick={() => navigate(paths.workspace(ws))}>Voltar ao Puxi</Button>
         {fromGuide && (
           <Button variant="primary" onClick={() => navigate(`${paths.onboarding(ws)}?passo=montar`)}>
             Voltar ao guia

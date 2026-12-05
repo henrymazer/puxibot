@@ -24,9 +24,15 @@ import { PinnedPanel } from "./PinnedPanel";
 
 type Panel = "members" | "pins" | null;
 
-export function ChannelPage() {
+interface ChannelPageProps {
+  /** Conversa aberta pela aba Time. */
+  team?: boolean;
+}
+
+export function ChannelPage({ team = false }: ChannelPageProps = {}) {
   const ws = useWsId();
-  const { channelId = "" } = useParams();
+  const routeParams = useParams();
+  const channelId = routeParams.channelId ?? "";
   const [params, setParams] = useSearchParams();
   const threadId = params.get("thread");
   const highlight = params.get("msg");
@@ -53,6 +59,7 @@ export function ChannelPage() {
     setActiveChannel(channelId);
     try {
       localStorage.setItem(`tb-last-channel:${ws}`, channelId);
+      if (team) localStorage.setItem(`tb-last-team:${ws}`, channelId);
     } catch {
       /* ignore */
     }
@@ -111,6 +118,7 @@ export function ChannelPage() {
       <section className={cn("flex min-w-0 flex-1 flex-col bg-bg", sidePanel && "max-lg:hidden")} aria-label={`Conversa ${label}`}>
         <ChannelHeader
           channel={channel}
+          team={team}
           panel={panel}
           onPanel={(p) => {
             if (threadId) closeThread();
@@ -171,12 +179,24 @@ export function ChannelPage() {
   );
 }
 
-function ChannelHeader({ channel, panel, onPanel }: { channel: ChannelDTO; panel: Panel; onPanel: (p: Exclude<Panel, null>) => void }) {
+function ChannelHeader({
+  channel,
+  panel,
+  onPanel,
+  team,
+}: {
+  channel: ChannelDTO;
+  panel: Panel;
+  onPanel: (p: Exclude<Panel, null>) => void;
+  team: boolean;
+}) {
   const ws = useWsId();
   const members = useWorkspace((s) => s.members);
   const agents = useWorkspace((s) => s.agents);
   const myUserId = useWorkspace((s) => s.myUserId);
   const me = useWorkspace((s) => s.me);
+  const teamChannels = useWorkspace((s) => s.channels);
+  const others = team ? Object.values(teamChannels).filter((c) => c.kind === "channel") : [];
   const { open: openAgent } = useAgentProfile();
   const navigate = useNavigate();
   const [menu, setMenu] = useState(false);
@@ -236,6 +256,20 @@ function ChannelHeader({ channel, panel, onPanel }: { channel: ChannelDTO; panel
             <IconButton label="Mensagens fixadas" active={panel === "pins"} onClick={() => onPanel("pins")}>
               <Pin className="size-4.5" />
             </IconButton>
+            {others.length > 1 && (
+              <select
+                aria-label="Conversa do time"
+                value={channel.id}
+                onChange={(e) => navigate(paths.teamChannel(ws, e.target.value))}
+                className="h-9 max-w-40 rounded-md border border-line bg-surface px-2 text-sm"
+              >
+                {others.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            )}
             <button
               type="button"
               onClick={() => onPanel("members")}

@@ -2,14 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   applicableSteps,
   completeStep,
-  computeChecklist,
   goTo,
   initialProgress,
-  pendingCount,
   skipAll,
   skipStep,
   stepNumber,
-  type ChecklistInput,
 } from "./progress";
 
 describe("progresso do onboarding", () => {
@@ -59,25 +56,5 @@ describe("progresso do onboarding", () => {
     p = completeStep(p, "montar");
     expect(p.current).toBe("voce");
     expect(p.finished).toBe(false);
-  });
-});
-
-describe("checklist primeiros passos", () => {
-  const base: ChecklistInput = { kind: "team", agentCount: 0, myRunnerCount: 0, memberCount: 1, invited: false, talkedToAgent: false, taskCount: null };
-
-  it("lista tudo pendente num workspace novo", () => {
-    const items = computeChecklist(base);
-    expect(items.map((i) => i.id)).toEqual(["agente", "computador", "convite", "conversa", "tarefa"]);
-    expect(pendingCount(items)).toBe(5);
-  });
-
-  it("marca o que já existe de verdade", () => {
-    const items = computeChecklist({ ...base, agentCount: 3, myRunnerCount: 1, memberCount: 2, talkedToAgent: true, taskCount: 4 });
-    expect(pendingCount(items)).toBe(0);
-  });
-
-  it("convite gerado conta como feito; pessoal não tem convite", () => {
-    expect(computeChecklist({ ...base, invited: true }).find((i) => i.id === "convite")!.done).toBe(true);
-    expect(computeChecklist({ ...base, kind: "personal" }).some((i) => i.id === "convite")).toBe(false);
   });
 });

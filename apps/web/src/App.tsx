@@ -15,7 +15,6 @@ const LoginPage = lazyNamed(() => import("./features/auth/AuthPages"), "LoginPag
 const SignupPage = lazyNamed(() => import("./features/auth/AuthPages"), "SignupPage");
 const InvitePage = lazyNamed(() => import("./features/auth/InvitePage"), "InvitePage");
 const CreateWorkspacePage = lazyNamed(() => import("./features/workspace/CreateWorkspacePage"), "CreateWorkspacePage");
-const HomePage = lazyNamed(() => import("./features/home/HomePage"), "HomePage");
 const ChannelPage = lazyNamed(() => import("./features/chat/ChannelPage"), "ChannelPage");
 const TeamPage = lazyNamed(() => import("./features/team/TeamPage"), "TeamPage");
 const ApprovalsPage = lazyNamed(() => import("./features/approvals/ApprovalsPage"), "ApprovalsPage");
@@ -37,6 +36,10 @@ const VaultSettings = lazyNamed(() => import("./features/settings/VaultSettings"
 const SetupPage = lazyNamed(() => import("./features/setup/SetupPage"), "SetupPage");
 const UsagePage = lazyNamed(() => import("./features/usage/UsagePage"), "UsagePage");
 const PairPage = lazyNamed(() => import("./features/settings/PairPage"), "PairPage");
+const PuxiPage = lazyNamed(() => import("./features/puxi/PuxiPage"), "PuxiPage");
+const TeamChatPage = lazyNamed(() => import("./features/puxi/PuxiPage"), "TeamChatPage");
+const MemoryPage = lazyNamed(() => import("./features/library/MemoryPage"), "MemoryPage");
+const LibraryLayout = lazyNamed(() => import("./features/library/LibraryLayout"), "LibraryLayout");
 
 export function Page({ children }: { children: ReactNode }) {
   return <Suspense fallback={<LoadingState className="h-full" />}>{children}</Suspense>;
@@ -112,14 +115,19 @@ export function App() {
           {/* Link impresso pelo runner (`puxibot login`). */}
           <Route path="/runner/parear" element={<PairRedirect />} />
           <Route path="/w/:ws" element={<AppShell />}>
-            <Route index element={p(<HomePage />)} />
+            <Route index element={p(<PuxiPage />)} />
             <Route path="c/:channelId" element={p(<ChannelPage />)} />
+            <Route path="time" element={p(<TeamChatPage />)} />
+            <Route path="time/:channelId" element={p(<ChannelPage team />)} />
             <Route path="equipe" element={p(<TeamPage />)} />
             <Route path="aprovacoes" element={p(<ApprovalsPage />)} />
             <Route path="tarefas" element={p(<TasksPage />)} />
-            <Route path="wiki" element={p(<WikiPage />)} />
-            <Route path="wiki/:pageId" element={p(<WikiPage />)} />
-            <Route path="drive" element={p(<DrivePage />)} />
+            <Route element={p(<LibraryLayout />)}>
+              <Route path="wiki" element={p(<WikiPage />)} />
+              <Route path="wiki/:pageId" element={p(<WikiPage />)} />
+              <Route path="drive" element={p(<DrivePage />)} />
+              <Route path="memoria" element={p(<MemoryPage />)} />
+            </Route>
             <Route path="rotinas" element={p(<RoutinesPage />)} />
             <Route path="boas-vindas" element={p(<OnboardingPage />)} />
             <Route path="montar" element={p(<SetupPage />)} />

@@ -24,9 +24,9 @@ export function planSummary(plan: SetupPlan): string {
   return `${parts.slice(0, -1).join(", ")} e ${parts.at(-1)}`;
 }
 
-/** Tem algo que o hub consiga criar? (o hub recusa plano só com memórias ou só com conexões) */
+/** Tem algo no plano para criar? */
 export function planHasContent(plan: SetupPlan): boolean {
-  return plan.agents.length + plan.channels.length + plan.routines.length + plan.wikiPages.length + plan.skills.length > 0;
+  return !!plan.project || plan.agents.length + plan.channels.length + plan.routines.length + plan.wikiPages.length + plan.skills.length + plan.memories.length + plan.connectors.length > 0;
 }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();

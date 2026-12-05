@@ -1,16 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Check, CheckCircle2, Laptop, Sparkles, User, Users } from "lucide-react";
-import type { AgentDTO } from "@puxibot/shared";
 import { api, errorMessage } from "../../api";
 import { useWorkspace } from "../../store/workspace";
 import { useSession } from "../../store/session";
 import { isAdmin } from "../../lib/actors";
 import { paths } from "../../lib/paths";
 import { cn } from "../../lib/cn";
-import { AgentAvatar } from "../../components/Avatar";
-import { Badge, Button, Card, Field, InlineError, Input, LockedNote, Select } from "../../components/ui";
-import { toast } from "../../components/toast";
+import { Badge, Button, Card, Field, InlineError, Input, LockedNote } from "../../components/ui";
 import { PageHeader } from "../shell/PageHeader";
 import { useWsId } from "../shell/hooks";
 import { InstallRunnerSteps } from "../settings/InstallRunner";
@@ -28,7 +25,6 @@ import {
   type StepId,
 } from "./progress";
 import { useOnboardingProgress } from "./useOnboarding";
-import { pickStarterTemplate, STARTER_TEMPLATES } from "./starterTemplates";
 
 export const OTHER_BUSINESS = "Outra área";
 export const BUSINESSES = ["Marketing e criação", "Comércio", "Tecnologia", "Consultoria e serviços", OTHER_BUSINESS];
@@ -299,60 +295,49 @@ function VoceStep({ done, skip, back }: StepProps) {
   );
 }
 
-// ---------- Montar o time ----------
+// ---------- Contar como você trabalha ----------
 /**
- * O time é montado pelo agente criador, numa conversa. Ele roda no computador da pessoa, então este
- * passo vem depois de "Ligar seu computador". Sem computador ligado, a saída é o time básico pronto.
+ * Não há time para montar: o Puxi chama ajudantes conforme o trabalho pede. Neste passo a pessoa conta
+ * como trabalha e ele propõe o que guardar (memórias, wiki, rotinas, skills e conexões). O Puxi roda
+ * no computador da pessoa, então o passo vem depois de "Ligar seu computador".
  */
-function MontarStep(props: StepProps) {
-  const { done, skip, back } = props;
+function MontarStep({ done, skip, back }: StepProps) {
   const ws = useWsId();
   const navigate = useNavigate();
   const myUserId = useWorkspace((s) => s.myUserId);
   const runners = useWorkspace((s) => s.runners);
-  const agents = useWorkspace((s) => s.agents);
+  const applied = useWorkspace((s) => s.setupPlan?.status === "applied");
   const online = Object.values(runners).some((r) => r.userId === myUserId && r.online);
-  const mine = useMemo(() => Object.values(agents).filter((a) => !a.isAssistant && a.systemKind !== "builder"), [agents]);
-  const [basic, setBasic] = useState(false);
-
-  if (basic) return <TimeStep {...props} back={() => setBasic(false)} />;
 
   return (
     <>
       <p className="text-sm text-muted">
-        Conte ao criador como o seu trabalho funciona hoje e o que você quer que os agentes façam. Ele faz poucas perguntas e propõe canais, agentes, rotinas
-        e as ferramentas a conectar. Você revisa tudo antes de criar.
+        Conte ao Puxi como o seu trabalho funciona hoje e o que você quer que ele faça. Ele faz poucas perguntas e propõe o que guardar: fatos do negócio,
+        páginas de consulta, rotinas e as ferramentas a conectar. Você revisa tudo antes de criar.
       </p>
-      {mine.length > 0 && (
+      {applied && (
         <p className="mt-3 flex items-center gap-2 text-sm font-medium text-success" role="status">
-          <CheckCircle2 className="size-5" aria-hidden /> O workspace já tem {mine.length} {mine.length === 1 ? "agente" : "agentes"}.
+          <CheckCircle2 className="size-5" aria-hidden /> O Puxi já guardou o que você contou.
         </p>
       )}
       <Card className="mt-4">
         <p className="font-medium">O que dizer para começar</p>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-muted">
-          <li>O que a empresa ou o time faz, e para quem.</li>
-          <li>Quem cuida de quê hoje, e o que mais toma tempo.</li>
-          <li>Que ferramentas vocês usam (anúncios, e-mail, planilhas, gestão de projetos).</li>
+          <li>O que você ou a empresa faz, e para quem.</li>
+          <li>O que mais toma o seu tempo hoje.</li>
+          <li>Que ferramentas você usa (e-mail, planilhas, anúncios, gestão de projetos).</li>
         </ul>
+        <p className="mt-3 text-sm text-muted">Não precisa montar um time: o Puxi chama ajudantes quando o trabalho pede. Dá para repetir esta conversa a cada cliente ou projeto novo.</p>
       </Card>
       {!online && (
         <Card className="mt-4 bg-warning-soft">
-          <p className="font-medium text-warning">O criador precisa de um computador ligado</p>
-          <p className="mt-1 text-sm text-muted">
-            Ele é um agente como os outros e trabalha no seu computador. Volte um passo para ligar, ou comece com um time básico pronto e chame o criador
-            depois, pela tela Equipe.
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {back && (
-              <Button size="sm" onClick={back}>
-                Ligar meu computador
-              </Button>
-            )}
-            <Button size="sm" variant="ghost" onClick={() => setBasic(true)}>
-              Usar um time básico
+          <p className="font-medium text-warning">O Puxi precisa de um computador ligado</p>
+          <p className="mt-1 text-sm text-muted">Ele trabalha no seu computador. Volte um passo para ligar, ou deixe esta conversa para depois.</p>
+          {back && (
+            <Button size="sm" className="mt-3" onClick={back}>
+              Ligar meu computador
             </Button>
-          </div>
+          )}
         </Card>
       )}
       <div className="mt-6 flex flex-wrap items-center gap-2 border-t border-line pt-4">
@@ -362,134 +347,12 @@ function MontarStep(props: StepProps) {
           </Button>
         )}
         <span className="flex-1" />
-        <Button onClick={mine.length > 0 ? done : skip}>{mine.length > 0 ? "Continuar" : "Montar depois"}</Button>
+        <Button onClick={applied ? done : skip}>{applied ? "Continuar" : "Contar depois"}</Button>
         <Button variant="primary" disabled={!online} onClick={() => navigate(`${paths.setup(ws)}?guia=1`)}>
-          {mine.length > 0 ? "Montar mais com o criador" : "Conversar com o criador"}
+          {applied ? "Contar mais" : "Conversar com o Puxi"}
         </Button>
       </div>
     </>
-  );
-}
-
-// ---------- Time básico (sem computador ligado) ----------
-function TimeStep({ done, skip, back }: StepProps) {
-  const ws = useWsId();
-  const workspace = useWorkspace((s) => s.workspace);
-  const agents = useWorkspace((s) => s.agents);
-  const me = useWorkspace((s) => s.me);
-  const existing = useMemo(() => Object.values(agents).filter((a) => !a.isAssistant), [agents]);
-  const [tplKey, setTplKey] = useState(() => pickStarterTemplate(workspace?.business).key);
-  const tpl = STARTER_TEMPLATES.find((t) => t.key === tplKey)!;
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [created, setCreated] = useState<AgentDTO[] | null>(null);
-  const [suggest, setSuggest] = useState(false);
-
-  const create = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await api.createStarterTeam(ws, { business: tplKey });
-      const st = useWorkspace.getState();
-      for (const a of res.agents) st.upsertAgent(a);
-      for (const c of res.channels) st.upsertChannel(c);
-      setCreated(res.agents);
-      toast.success(
-        res.createdAgents > 0
-          ? `${res.createdAgents} ${res.createdAgents === 1 ? "agente criado" : "agentes criados"}${res.createdChannels ? ` e ${res.createdChannels} ${res.createdChannels === 1 ? "canal" : "canais"}` : ""}.`
-          : "O time inicial já existia.",
-      );
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (created) {
-    return (
-      <>
-        <p className="flex items-center gap-2 text-sm font-medium text-success" role="status">
-          <CheckCircle2 className="size-5" aria-hidden /> Time criado. Você é o responsável por eles e pode mudar tudo no perfil de cada um.
-        </p>
-        <AgentList agents={created.map((a) => ({ id: a.id, name: a.name, role: a.role ?? "", description: a.description ?? "", avatarColor: a.avatarColor }))} />
-        <StepFooter back={back} primary="Continuar" onPrimary={done} />
-      </>
-    );
-  }
-
-  if (existing.length > 0 && !suggest) {
-    return (
-      <>
-        <p className="text-sm text-muted">
-          O workspace já tem {existing.length} {existing.length === 1 ? "agente" : "agentes"}. Dá para criar mais na Equipe quando quiser.
-        </p>
-        <AgentList agents={existing.map((a) => ({ id: a.id, name: a.name, role: a.role ?? "", description: a.description ?? "", avatarColor: a.avatarColor }))} />
-        <Button variant="ghost" className="mt-3" onClick={() => setSuggest(true)}>
-          Ver o time sugerido para o ramo
-        </Button>
-        <StepFooter back={back} primary="Continuar" onPrimary={done} />
-      </>
-    );
-  }
-
-  return (
-    <>
-      <p className="text-sm text-muted">
-        Montamos um time inicial para o seu ramo. Cada agente já vem com instruções e entra nos canais certos. {me && `Você fica como responsável.`}
-      </p>
-      <div className="mt-4 flex flex-wrap items-end gap-3">
-        <Field label="Modelo de time" className="w-full sm:w-60">
-          {(id) => (
-            <Select id={id} value={tplKey} onChange={(e) => setTplKey(e.target.value as typeof tplKey)}>
-              {STARTER_TEMPLATES.map((t) => (
-                <option key={t.key} value={t.key}>
-                  {t.key === "generico" ? "Time geral" : t.label}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-      </div>
-      <AgentList agents={tpl.agents.map((a) => ({ id: `preview-${a.handle}`, name: a.name, role: a.role, description: a.description, avatarColor: a.avatarColor }))} />
-      <p className="mt-3 text-sm text-muted">
-        Canais: {tpl.channels.map((c) => `#${c.name}`).join(", ")}.
-      </p>
-      <div className="mt-3">
-        <InlineError message={error} />
-      </div>
-      <div className="mt-6 flex flex-wrap items-center gap-2 border-t border-line pt-4">
-        {back && (
-          <Button variant="ghost" onClick={back}>
-            Voltar
-          </Button>
-        )}
-        <span className="flex-1" />
-        <Button onClick={existing.length > 0 ? () => setSuggest(false) : skip}>{existing.length > 0 ? "Manter como está" : "Começar vazio"}</Button>
-        <Button variant="primary" onClick={() => void create()} loading={busy}>
-          Criar este time
-        </Button>
-      </div>
-    </>
-  );
-}
-
-function AgentList({ agents }: { agents: { id: string; name: string; role: string; description: string; avatarColor: string | null }[] }) {
-  return (
-    <ul className="mt-4 grid gap-2 sm:grid-cols-2">
-      {agents.map((a) => (
-        <li key={a.id} className="flex items-start gap-3 rounded-lg border border-line bg-surface p-3">
-          <AgentAvatar agent={{ id: a.id, name: a.name, avatarColor: a.avatarColor, avatarAccessory: null }} size="md" />
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2 text-sm">
-              <span className="font-semibold">{a.name}</span>
-              {a.role && <span className="text-xs text-muted">{a.role}</span>}
-            </div>
-            <p className="text-xs text-muted">{a.description}</p>
-          </div>
-        </li>
-      ))}
-    </ul>
   );
 }
 

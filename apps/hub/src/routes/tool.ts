@@ -5,7 +5,7 @@
  */
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { BROWSER_TOOL, LEARNED_SKILL_MAX_CHARS, LEARNED_SKILLS_PER_AGENT, extractMentions, handleSchema, MEMORY_REVIEW_MAX_ADD, MEMORY_REVIEW_MAX_CHARS, MEMORY_REVIEW_MAX_REMOVE, TASK_PRIORITIES, TASK_STATUSES, userHandle, type ActorRef, type NativeTool, type ToolLevel } from "@puxibot/shared";
+import { BROWSER_TOOL, DECISION_LIMITS, LEARNED_SKILL_MAX_CHARS, LEARNED_SKILLS_PER_AGENT, extractMentions, handleSchema, MEMORY_REVIEW_MAX_ADD, MEMORY_REVIEW_MAX_CHARS, MEMORY_REVIEW_MAX_REMOVE, TASK_PRIORITIES, TASK_STATUSES, userHandle, type ActorRef, type NativeTool, type ToolLevel } from "@puxibot/shared";
 import { all, first, newId, placeholders, run } from "../lib/db";
 import { badRequest, forbidden, HttpError, notFound } from "../lib/errors";
 import { intParam, readBody } from "../lib/validate";
@@ -15,9 +15,11 @@ import { cardsSchema } from "../domain/cards";
 import { createAgent, publishAgent, requireAgentRow, toolPerms } from "../domain/agents";
 import { findOrCreateDm } from "../domain/channels";
 import { consultAgent, DEFAULT_WAIT_MS, requireAgentByHandle } from "../domain/consult";
+import { delegateToHelper } from "../domain/delegate";
 import { fileContentResponse, listFiles, requireVisibleFile, uploadFromRequest } from "../domain/files";
 import { getJobRow, jobAudience, publishApproval } from "../domain/jobs";
 import { createMemory, deleteMemory, findQuote, getMemory, humanWords, listMemories } from "../domain/memories";
+import { jobProject } from "../domain/projects";
 import { insertMessage, messagesToDTO } from "../domain/messages";
 import { links, notify } from "../domain/notify";
 import { assertRoutineChannel, assertValidSchedule, DEFAULT_TIMEZONE, insertRoutine } from "../domain/routines";
@@ -335,8 +337,12 @@ toolRoutes.post("/memories", async (c) => {
       source: z.enum(["agent", "extraction"]).default("agent"),
       /** Trecho literal de uma mensagem de pessoa que sustenta a memória. */
       quote: z.string().trim().max(600).optional(),
+      /** Vale para todos os projetos, mesmo dita num assunto de projeto. */
+      general: z.boolean().optional(),
     }),
   );
+  // Num assunto com projeto, o que se guarda fica no projeto, a não ser que valha para tudo.
+  const project = body.general ? null : await jobProject(t.db, t.wsId, t.job);
   // Só fica confirmada a memória sustentada pelas palavras de uma pessoa nesta conversa. O resto entra como
   // "não confirmada": o agente a trata como provável, e ela aparece marcada para alguém confirmar ou apagar.
   const hit = findQuote(body.quote, await humanWords(t.db, t.wsId, t.job));
@@ -348,8 +354,9 @@ toolRoutes.post("/memories", async (c) => {
     status: hit ? "confirmed" : "tentative",
     quote: hit ? body.quote! : null,
     sourceMessageId: hit?.messageId ?? null,
+    projectId: project?.id ?? null,
   });
-  return c.json(dto, 201);
+  return c.json(project ? { ...dto, nota: `Guardada no projeto "${project.name}". Se vale para todos os projetos, guarde de novo com geral = true e apague esta.` } : dto, 201);
 });
 
 /**
@@ -392,6 +399,7 @@ toolRoutes.post("/memories/review", async (c) => {
   const existing = new Set(
     (await listMemories(t.db, t.wsId, { agentId: t.agent.id, includeTeamWithAgent: true, limit: 500 })).map((m) => m.content.trim().toLowerCase()),
   );
+  const reviewProject = await jobProject(t.db, t.wsId, t.job);
   const added: string[] = [];
   for (const m of body.add) {
     const key = m.content.trim().toLowerCase();
@@ -406,6 +414,7 @@ toolRoutes.post("/memories/review", async (c) => {
       status: "confirmed",
       quote: m.quote!,
       sourceMessageId: hit.messageId,
+      projectId: reviewProject?.id ?? null,
     });
     added.push(m.content);
   }
@@ -762,6 +771,40 @@ toolRoutes.post("/agents/:handle/ask", async (c) => {
   return c.json({ text: result.text, status: result.status, jobId: result.jobId, agent: result.agent, ...(note ? { note } : {}) });
 });
 
+// ---------- Ajudantes temporários do orquestrador ----------
+toolRoutes.post("/delegate", async (c) => {
+  const t = await tctx(c);
+  const body = await readBody(
+    c,
+    z.object({
+      role: z.string().trim().min(1).max(40),
+      goal: z.string().trim().min(1).max(4000),
+      limits: z.array(z.string().trim().min(1).max(300)).max(8).optional(),
+      delivery: z.string().trim().max(600).optional(),
+      timeoutMs: z.number().int().min(1000).max(DEFAULT_WAIT_MS).optional(),
+      queueTimeoutMs: z.number().int().min(100).max(DEFAULT_WAIT_MS).optional(),
+    }),
+  );
+  const result = await delegateToHelper(c.get("hub"), {
+    caller: t.agent,
+    job: t.job,
+    brief: { role: body.role, goal: body.goal, limits: body.limits ?? [], delivery: body.delivery },
+    timeoutMs: body.timeoutMs ?? DEFAULT_WAIT_MS,
+    queueTimeoutMs: body.queueTimeoutMs,
+  });
+  const note =
+    result.status === "timeout"
+      ? `O ajudante de ${result.role} ainda não terminou. Siga sem o relatório e avise na sua resposta.`
+      : result.status === "no_runner"
+        ? `Nenhum computador pôde rodar o ajudante de ${result.role} agora. Faça essa parte você mesmo ou avise na sua resposta.`
+        : result.status === "failed"
+          ? `O ajudante de ${result.role} parou com um erro: ${result.error ?? "erro desconhecido"}`
+          : result.status === "cancelled"
+            ? "O ajudante foi cancelado."
+            : undefined;
+  return c.json({ report: result.text, status: result.status, jobId: result.jobId, role: result.role, ...(note ? { note } : {}) });
+});
+
 // ---------- Ações em conectores e no navegador (checagem de permissão) ----------
 // Chamadas pelo intermediário de conectores do runner (`puxibot mcp-proxy`) antes e depois de cada ferramenta.
 const actionCheckSchema = z.object({
@@ -848,6 +891,67 @@ toolRoutes.post("/approvals", async (c) => {
 });
 
 /**
+ * Decisão com opções: o agente propõe de 2 a 4 caminhos, um deles recomendado, e a pessoa escolhe um
+ * ou escreve outra coisa. Serve para a pergunta que só ela pode responder e para aprovar o plano de um
+ * trabalho grande antes de começar. O agente acompanha por GET /approvals/:id.
+ */
+toolRoutes.post("/decisions", async (c) => {
+  const t = await tctx(c);
+  // Ajudante e preparação automática não falam com a pessoa.
+  if (t.job.helper_role) throw forbidden("Ajudante não pergunta à pessoa: diga no relatório qual decisão falta.", "decision_denied");
+  if (t.job.mode === "prepare") throw forbidden("Preparação automática não pede decisões.", "prepare_read_only");
+  const body = await readBody(
+    c,
+    z.object({
+      question: z.string().trim().min(1).max(200),
+      context: z.string().trim().max(3000).optional(),
+      options: z
+        .array(z.object({ title: z.string().trim().min(1).max(120), detail: z.string().trim().max(600).optional() }))
+        .min(DECISION_LIMITS.minOptions)
+        .max(DECISION_LIMITS.maxOptions),
+      recommended: z.number().int().min(0).default(0),
+    }),
+  );
+  if (body.recommended >= body.options.length) throw badRequest("`recommended` é o índice de uma das opções.");
+  const row: ApprovalRow = {
+    id: newId(),
+    workspace_id: t.wsId,
+    agent_id: t.agent.id,
+    job_id: t.job.id,
+    kind: "decision",
+    title: body.question,
+    details: body.context ?? null,
+    // Quem decide é quem pediu o trabalho; sem pedido de pessoa (rotina), o responsável pelo agente.
+    approver_user_id: t.job.requested_by_user_id ?? t.agent.owner_user_id,
+    status: "pending",
+    decided_by: null,
+    decided_at: null,
+    decision_note: null,
+    created_at: Date.now(),
+    options_json: JSON.stringify({ options: body.options, recommended: body.recommended }),
+    chosen_option: null,
+  };
+  await run(
+    t.db,
+    `INSERT INTO approvals (id, workspace_id, agent_id, job_id, kind, title, details, approver_user_id, status, created_at, options_json)
+     VALUES (?, ?, ?, ?, 'decision', ?, ?, ?, 'pending', ?, ?)`,
+    row.id,
+    row.workspace_id,
+    row.agent_id,
+    row.job_id,
+    row.title,
+    row.details,
+    row.approver_user_id,
+    row.created_at,
+    row.options_json ?? null,
+  );
+  const hub = c.get("hub");
+  const dto = await publishApproval(hub, row);
+  await notify(hub, { userId: row.approver_user_id, kind: "approval", title: `${t.agent.name} precisa de uma decisão sua`, body: row.title, link: links.approvals(t.wsId) });
+  return c.json(dto, 201);
+});
+
+/**
  * Pedido de segredo: a pessoa digita numa caixa da interface e o valor vai direto para o cofre ou para o
  * conector. O agente acompanha o estado por GET /approvals/:id e nunca recebe o valor.
  */
@@ -867,7 +971,7 @@ toolRoutes.get("/approvals/:id", async (c) => {
 // ---------- Só assistente pessoal, agindo como o dono ----------
 function requireAssistant(t: ToolCtx, what: string): string {
   if (t.job.mode === "prepare") throw forbidden(`Preparação automática não pode ${what}.`, "prepare_read_only");
-  if (t.agent.is_assistant !== 1) throw forbidden(`Só o assistente pessoal pode ${what}.`, "assistant_only");
+  if (t.agent.is_assistant !== 1 || t.job.helper_role) throw forbidden(`Só o assistente pessoal pode ${what}.`, "assistant_only");
   if (t.job.requested_by_user_id && t.job.requested_by_user_id !== t.agent.owner_user_id) {
     throw forbidden(`O assistente só pode ${what} a pedido da pessoa dona dele.`, "assistant_only");
   }

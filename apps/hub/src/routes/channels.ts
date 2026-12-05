@@ -19,6 +19,7 @@ import {
   publishChannel,
   requireVisibleChannel,
 } from "../domain/channels";
+import { getProject } from "../domain/projects";
 import { insertMessage, messageDTO, messagesToDTO, publishMessageUpdated, requireMessageRow } from "../domain/messages";
 import { links, notify } from "../domain/notify";
 import { routeMessage } from "../domain/routing";
@@ -451,6 +452,8 @@ async function notifyHumans(c: Context<WsEnv>, ch: ChannelRow, _messageId: strin
 const patchMessageSchema = z.object({
   body: z.string().max(20_000).optional(),
   pinned: z.boolean().optional(),
+  /** Rótulo de projeto do assunto (só na mensagem que o abre); null tira o rótulo. */
+  projectId: z.string().min(1).max(64).nullable().optional(),
 });
 
 channelRoutes.patch("/messages/:id", async (c) => {
@@ -474,12 +477,18 @@ channelRoutes.patch("/messages/:id", async (c) => {
     }
     next.pinned = body.pinned ? 1 : 0;
   }
+  if (body.projectId !== undefined) {
+    if (row.thread_root_id) throw badRequest("O projeto fica na mensagem que abre o assunto.");
+    if (body.projectId && !(await getProject(db, wsId, body.projectId))) throw notFound("Projeto não encontrado.");
+    next.project_id = body.projectId;
+  }
   await run(
     db,
-    "UPDATE messages SET body = ?, edited_at = ?, pinned = ? WHERE workspace_id = ? AND id = ?",
+    "UPDATE messages SET body = ?, edited_at = ?, pinned = ?, project_id = ? WHERE workspace_id = ? AND id = ?",
     next.body,
     next.edited_at,
     next.pinned,
+    next.project_id ?? null,
     wsId,
     row.id,
   );

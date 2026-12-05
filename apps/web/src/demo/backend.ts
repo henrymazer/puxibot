@@ -17,6 +17,7 @@ import {
   type JobEventDTO,
   type MemberDTO,
   type MemoryDTO,
+  type ProjectDTO,
   type MessageDTO,
   type NotificationDTO,
   type RunnerDTO,
@@ -315,7 +316,9 @@ export function createDemoBackend() {
         systemMessage(msg.channelId, `${a.name} está pausado e não vai responder agora.`, msg.threadRootId);
         continue;
       }
-      void runJob(a, msg);
+      // Como no hub: mensagem solta na conversa com o orquestrador abre um assunto (a thread dela).
+      const opensTopic = !msg.threadRootId && ch.kind === "dm" && a.isAssistant;
+      void runJob(a, opensTopic ? { ...msg, threadRootId: msg.id } : msg);
     }
   }
 
@@ -593,6 +596,7 @@ export function createDemoBackend() {
       msg.mentions = resolveMentions(body.body);
     }
     if (body.pinned !== undefined) msg.pinned = !!body.pinned;
+    if (body.projectId !== undefined) msg.projectId = body.projectId;
     emit({ type: "message.updated", message: { ...msg } });
     return msg;
   });
@@ -649,7 +653,6 @@ export function createDemoBackend() {
       budgetRunsMonth: null,
       selfStartPolicy: "ask",
       trustMode: "ask",
-      systemKind: null,
       learnSkills: true,
       maxConcurrentJobs: 2,
       maxPrsPerHour: 3,
@@ -714,22 +717,38 @@ export function createDemoBackend() {
     db.memories.unshift(mem);
     return mem;
   };
-  const memPatch = (mid: string, content: string) => {
+  const memPatch = (mid: string, content: string | undefined, projectId?: string | null) => {
     const mem = db.memories.find((x) => x.id === mid);
     if (!mem) throw new HttpError(404, "not_found", "Memória não encontrada.");
-    mem.content = content;
+    if (content !== undefined) mem.content = content;
+    if (projectId !== undefined) mem.projectId = projectId;
     mem.updatedAt = Date.now();
     return mem;
   };
   on("GET", `${W}/agents/:id/memories`, ({ m }) => ({ items: memList(m[2]!) }));
   on("POST", `${W}/agents/:id/memories`, ({ m, body }) => memCreate(m[2]!, body.content), 201);
-  on("PATCH", `${W}/agents/:id/memories/:mid`, ({ m, body }) => memPatch(m[3]!, body.content));
+  on("PATCH", `${W}/agents/:id/memories/:mid`, ({ m, body }) => memPatch(m[3]!, body.content, body.projectId));
   on("DELETE", `${W}/agents/:id/memories/:mid`, ({ m }) => {
     db.memories = db.memories.filter((x) => x.id !== m[3]);
   });
+  // Projetos: na demonstração ficam só na memória da página.
+  const projects: ProjectDTO[] = [];
+  on("GET", `${W}/projects`, () => ({ items: projects }));
+  on(
+    "POST",
+    `${W}/projects`,
+    ({ body }) => {
+      const found = projects.find((p) => p.name.toLowerCase() === String(body.name).trim().toLowerCase());
+      if (found) return found;
+      const project: ProjectDTO = { id: id("proj"), name: String(body.name).trim(), updatedAt: Date.now() };
+      projects.push(project);
+      return project;
+    },
+    201,
+  );
   on("GET", `${W}/memories`, () => ({ items: memList(null) }));
   on("POST", `${W}/memories`, ({ body }) => memCreate(null, body.content), 201);
-  on("PATCH", `${W}/memories/:mid`, ({ m, body }) => memPatch(m[2]!, body.content));
+  on("PATCH", `${W}/memories/:mid`, ({ m, body }) => memPatch(m[2]!, body.content, body.projectId));
   on("DELETE", `${W}/memories/:mid`, ({ m }) => {
     db.memories = db.memories.filter((x) => x.id !== m[2]);
   });
@@ -770,6 +789,7 @@ export function createDemoBackend() {
     if (!a) throw new HttpError(404, "not_found", "Aprovação não encontrada.");
     if (a.status !== "pending") throw new HttpError(409, "decided", "Essa aprovação já foi decidida.");
     Object.assign(a, { status: body.decision, decidedBy: db.user.id, decidedAt: Date.now(), decisionNote: body.note ?? null });
+    if (a.decision) a.decision = { ...a.decision, chosen: typeof body.option === "number" ? body.option : null };
     if (a.kind === "secret") {
       // Demonstração: o valor digitado é descartado.
       emit({ type: "approval.upserted", approval: { ...a } });

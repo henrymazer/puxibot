@@ -13,7 +13,6 @@ import type {
   RunnerPairStartResponse,
   SectorDTO,
   SkillDTO,
-  StarterTeamResponse,
   TaskDTO,
 } from "@puxibot/shared";
 import { workerCtx } from "../src/domain/context";
@@ -196,40 +195,6 @@ describe("roteador com Workers AI (binding falso)", () => {
     await owner.patch(base, { routerEnabled: true });
     await owner.post(`${base}/channels/${ch.body.id}/messages`, { body: "campanha?" });
     expect((await owner.get<{ items: JobDTO[] }>(`${base}/jobs?agentId=${marcos.id}`)).body.items).toHaveLength(0);
-  });
-});
-
-describe("time inicial", () => {
-  it("cria de 3 a 5 agentes do ramo, canais e membros; é idempotente", async () => {
-    const { owner, ws, base } = await setup();
-    const first = await owner.post<StarterTeamResponse>(`${base}/starter-team`, { business: "Agência de marketing digital" });
-    expect(first.status).toBe(201);
-    expect(first.body.template).toBe("agencia");
-    expect(first.body.agents.length).toBeGreaterThanOrEqual(3);
-    expect(first.body.agents.length).toBeLessThanOrEqual(5);
-    expect(first.body.createdAgents).toBe(first.body.agents.length);
-    expect(first.body.agents.every((a) => a.instructions.length > 200)).toBe(true);
-    const clientes = first.body.channels.find((c) => c.name === "clientes")!;
-    expect(clientes.members).toEqual(expect.arrayContaining([{ type: "agent", id: first.body.agents.find((a) => a.handle === "atendimento")!.id }]));
-    const again = await owner.post<StarterTeamResponse>(`${base}/starter-team`, { business: "Agência de marketing digital" });
-    expect(again.status).toBe(200);
-    expect(again.body).toMatchObject({ createdAgents: 0, createdChannels: 0 });
-    const agents = (await bootstrap(owner, ws.id)).agents.filter((a) => !a.isAssistant);
-    expect(agents.length).toBe(first.body.agents.length);
-    for (const [business, key] of [
-      ["loja online de roupas", "loja"],
-      ["SaaS de software", "software"],
-      ["consultoria e serviços", "servicos"],
-      ["padaria", "generico"],
-    ] as const) {
-      const o = await signup("X");
-      const w = await createWorkspace(o);
-      const r = await o.post<StarterTeamResponse>(`/api/workspaces/${w.id}/starter-team`, { business });
-      expect(r.body.template).toBe(key);
-      expect(r.body.agents.length).toBeGreaterThanOrEqual(3);
-    }
-    const zeca = await join(owner, base);
-    expect((await zeca.post(`${base}/starter-team`, { business: "software" })).status).toBe(403);
   });
 });
 

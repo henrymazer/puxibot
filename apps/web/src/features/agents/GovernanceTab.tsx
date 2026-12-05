@@ -341,7 +341,7 @@ export function GovernanceTab({ agent, onDeleted }: { agent: AgentDTO; onDeleted
         {editLock && <LockedNote>{editLock}</LockedNote>}
       </Card>
 
-      {agent.systemKind !== "builder" && <ProactiveCard agent={agent} />}
+      <ProactiveCard agent={agent} />
 
       <Card>
         <Heading title="CLI e modelo preferidos" text="Usados quando o computador que executa tiver essa CLI. Senão, vale a que estiver disponível." />

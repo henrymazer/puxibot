@@ -223,7 +223,7 @@ describe("login OAuth de conector pelo hub", () => {
   });
 });
 
-describe("agente criador", () => {
+describe("plano de configuração", () => {
   const PLAN = {
     summary: "Atendimento e mídia paga para a agência.",
     channels: [{ name: "clientes", section: "Atendimento", topic: "Pedidos dos clientes" }],
@@ -243,7 +243,7 @@ describe("agente criador", () => {
     const ws = await createWorkspace(owner);
     const base = `/api/workspaces/${ws.id}`;
     const session = (await owner.post<SetupSessionDTO>(`${base}/setup/session`)).body;
-    // O trabalho do agente criador: a pessoa escreve na DM com ele.
+    // A conversa de configuração é a DM com o orquestrador da pessoa.
     const conn = await connectRunner(await createRunnerToken(owner, ws.id), ws.id, { capacity: 4 });
     await owner.post(`${base}/channels/${session.channelId}/messages`, { body: "Somos uma agência; quero ajuda com mídia paga." });
     const assign = await conn.sock.waitFor<Assign>((m) => m.type === "job.assign" && m.assignment.agent.id === session.agentId);
@@ -252,17 +252,45 @@ describe("agente criador", () => {
     return { owner, ws, base, session, assignment: assign.assignment, token: assign.assignment.jobToken, runner: conn };
   }
 
-  it("a sessão cria um agente criador só da pessoa, com permissões mínimas, e é idempotente", async () => {
+  it("a sessão abre a conversa com o orquestrador da pessoa, sem criar outro agente, e é idempotente", async () => {
     const { owner, base, session, assignment } = await setup();
     const again = (await owner.post<SetupSessionDTO>(`${base}/setup/session`)).body;
     expect(again).toMatchObject({ agentId: session.agentId, channelId: session.channelId, plan: null });
-    const agent = (await owner.get<AgentDTO>(`${base}/agents/${session.agentId}`)).body;
-    expect(agent).toMatchObject({ systemKind: "builder", accessMode: "owner", isAssistant: false, learnSkills: false });
-    expect(agent.toolPerms).toMatchObject({ messages: "read", agents: "read", memory: "none", tasks: "none", drive: "none" });
-    expect(assignment.agent.systemKind).toBe("builder");
+    const agents = (await owner.get<{ agents: AgentDTO[] }>(`${base}/bootstrap`)).body.agents;
+    expect(agents.map((a) => a.id)).toEqual([session.agentId]);
+    expect(agents[0]).toMatchObject({ name: "Puxi", isAssistant: true, ownerUserId: owner.userId });
+    expect(assignment.agent.isAssistant).toBe(true);
   });
 
-  it("só o agente criador entrega plano; plano inconsistente é recusado com o motivo", async () => {
+  it("o plano do orquestrador não precisa de agentes: rotinas, skills e conexões ficam com ele", async () => {
+    const { owner, base, session, token } = await setup();
+    const plan = {
+      summary: "O que o Puxi precisa saber da agência.",
+      memories: ["O cliente Padaria Sol paga no dia 10."],
+      wikiPages: [{ title: "Como atendemos", body: "Respondemos em até 4 horas." }],
+      skills: [{ name: "Relatório semanal", description: "Como montar o relatório.", body: "1. Consulte as campanhas.\n2. Monte a tabela." }],
+      routines: [{ name: "Relatório de segunda", prompt: "Monte o relatório semanal.", cron: "0 9 * * 1" }],
+      connectors: [{ catalogId: "meta-ads", name: "Meta Ads", reason: "Ler resultados das campanhas." }],
+    };
+    const proposed = await tokenReq<{ planId: string }>(token, "POST", "/api/tool/setup/plan", plan);
+    expect(proposed.status).toBe(200);
+    // Só memórias já é um plano válido; vazio não.
+    expect((await tokenReq(token, "POST", "/api/tool/setup/plan", { summary: "Só fatos.", memories: plan.memories })).status).toBe(200);
+    expect((await tokenReq(token, "POST", "/api/tool/setup/plan", { summary: "Nada." })).status).toBe(400);
+    await tokenReq(token, "POST", "/api/tool/setup/plan", plan);
+
+    const applied = (await owner.post<SetupPlanDTO>(`${base}/setup/plans/${proposed.body.planId}/apply`)).body;
+    const r = applied.result!;
+    expect(r.created).toMatchObject({ channels: [], agents: [], skills: ["Relatório semanal"], routines: ["Relatório de segunda"], wikiPages: ["Como atendemos"], memories: 1 });
+    expect(r.pendingConnectors).toEqual([{ catalogId: "meta-ads", name: "Meta Ads", reason: "Ler resultados das campanhas.", agentIds: [session.agentId], agentNames: ["Puxi"], connectorId: null }]);
+    const boot = (await owner.get<{ agents: AgentDTO[] }>(`${base}/bootstrap`)).body;
+    expect(boot.agents).toHaveLength(1);
+    expect(boot.agents[0]!.skillIds).toHaveLength(1);
+    const routines = (await owner.get<{ items: { name: string; agentId: string }[] }>(`${base}/routines`)).body.items;
+    expect(routines.find((x) => x.name === "Relatório de segunda")).toMatchObject({ agentId: session.agentId });
+  });
+
+  it("só o orquestrador entrega plano; plano inconsistente é recusado com o motivo", async () => {
     const { owner, ws, token, runner } = await setup();
     const other = await createAgentFor(owner, ws.id, "Marcos");
     const job = await runningJob(owner, ws.id, other.id, "oi", runner);

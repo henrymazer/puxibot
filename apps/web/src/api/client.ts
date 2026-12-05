@@ -20,6 +20,7 @@ import type {
   MeResponse,
   MemberDTO,
   MemoryDTO,
+  ProjectDTO,
   MessageDTO,
   NotificationDTO,
   Role,
@@ -28,7 +29,6 @@ import type {
   SearchResultsDTO,
   SectorDTO,
   SkillDTO,
-  StarterTeamResponse,
   TaskCommentDTO,
   TaskDTO,
   TaskStatus,
@@ -484,6 +484,16 @@ export class ApiClient {
   async editMessage(ws: string, id: string, body: string): Promise<MessageDTO> {
     return unwrap<MessageDTO>(await this.request("PATCH", this.w(ws, `/messages/${id}`), { body }), "message");
   }
+  /** Rótulo de projeto de um assunto (a mensagem que o abre); null tira o rótulo. */
+  async setMessageProject(ws: string, id: string, projectId: string | null): Promise<MessageDTO> {
+    return unwrap<MessageDTO>(await this.request("PATCH", this.w(ws, `/messages/${id}`), { projectId }), "message");
+  }
+  async listProjects(ws: string): Promise<ProjectDTO[]> {
+    return items(await this.request("GET", this.w(ws, "/projects")));
+  }
+  async createProject(ws: string, name: string): Promise<ProjectDTO> {
+    return unwrap<ProjectDTO>(await this.request("POST", this.w(ws, "/projects"), { name }), "project");
+  }
   async setPinned(ws: string, id: string, pinned: boolean): Promise<MessageDTO> {
     return unwrap<MessageDTO>(await this.request("PATCH", this.w(ws, `/messages/${id}`), { pinned }), "message");
   }
@@ -503,20 +513,6 @@ export class ApiClient {
   async getMessage(ws: string, id: string): Promise<MessageDTO> {
     return unwrap<MessageDTO>(await this.request("GET", this.w(ws, `/messages/${id}`)), "message");
   }
-  /** Cria o time inicial a partir do ramo do workspace. */
-  async createStarterTeam(ws: string, input: { business?: string | null } = {}): Promise<StarterTeamResponse> {
-    const d = await this.request<Partial<StarterTeamResponse> | undefined>("POST", this.w(ws, "/starter-team"), input);
-    const agents = d?.agents ?? [];
-    const channels = d?.channels ?? [];
-    return {
-      template: d?.template ?? "generico",
-      agents,
-      channels,
-      createdAgents: d?.createdAgents ?? agents.length,
-      createdChannels: d?.createdChannels ?? channels.length,
-    };
-  }
-
   // ---------- Tarefas ----------
   async listTasks(ws: string, q: TaskQuery = {}): Promise<TaskDTO[]> {
     return items(await this.request("GET", this.w(ws, "/tasks"), undefined, { ...q }));
@@ -813,6 +809,10 @@ export class ApiClient {
       "memory",
     );
   }
+  /** Move a memória entre geral (null) e um projeto. */
+  async setMemoryProject(ws: string, agentId: string | null, id: string, projectId: string | null): Promise<MemoryDTO> {
+    return unwrap<MemoryDTO>(await this.request("PATCH", this.memoryPath(ws, agentId, id), { projectId }), "memory");
+  }
   /** Confirma uma memória que um agente gravou sem citação conferida. */
   async confirmMemory(ws: string, agentId: string | null, id: string): Promise<MemoryDTO> {
     return unwrap<MemoryDTO>(await this.request("POST", `${this.memoryPath(ws, agentId, id)}/confirm`), "memory");
@@ -851,8 +851,15 @@ export class ApiClient {
     note?: string,
     /** Só em aprovação de ação: vale só esta vez, até o fim do trabalho, ou sempre. */
     scope?: "once" | "job" | "always",
+    /** Só em decisão com opções: o índice da opção escolhida. */
+    option?: number,
   ): Promise<ApprovalDTO | undefined> {
-    const d = await this.request("POST", this.w(ws, `/approvals/${id}/decide`), { decision, note: note || undefined, ...(scope ? { scope } : {}) });
+    const d = await this.request("POST", this.w(ws, `/approvals/${id}/decide`), {
+      decision,
+      note: note || undefined,
+      ...(scope ? { scope } : {}),
+      ...(option !== undefined ? { option } : {}),
+    });
     return d ? unwrap<ApprovalDTO>(d, "approval") : undefined;
   }
   /** Responde um pedido de segredo. O valor vai só nesta requisição; a resposta não o traz de volta. */

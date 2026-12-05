@@ -87,14 +87,12 @@ describe("conversa com o agente pelo Telegram", () => {
     expect(runner.sock.received.some((m) => m.type === "job.assign")).toBe(false);
   });
 
-  it("só vincula a agente com quem a pessoa pode falar, e o agente criador fica de fora", async () => {
+  it("só vincula a agente com quem a pessoa pode falar", async () => {
     const { owner, base, ws } = await setup();
     const invite = (await owner.post<{ code: string }>(`${base}/invites`, {})).body.code;
     const other = await signup("Bia Alves", invite);
     const assistant = (await owner.get<{ agents: AgentDTO[] }>(`${base}/bootstrap`)).body.agents.find((a) => a.isAssistant && a.ownerUserId === owner.userId)!;
     expect((await other.post(`${base}/chat-links`, { provider: "telegram", agentId: assistant.id })).status).toBe(403);
-    const builder = (await owner.post<{ agentId: string }>(`${base}/setup/session`)).body.agentId;
-    expect((await owner.post(`${base}/chat-links`, { provider: "telegram", agentId: builder })).status).toBe(400);
     void ws;
   });
 });

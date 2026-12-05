@@ -121,8 +121,6 @@ export interface AgentDTO {
    * uma aprovação cobrem; "auto" = rodam sem perguntar.
    */
   trustMode: "ask" | "auto";
-  /** "builder" = agente criador (monta a estrutura do time a partir de uma conversa). */
-  systemKind: "builder" | null;
   /** Guarda procedimentos aprendidos ao fim de um trabalho. */
   learnSkills: boolean;
   toolPerms: Record<string, ToolLevel>; // chave: NativeTool, `browser` ou `connector:<id>`
@@ -172,6 +170,8 @@ export interface MemoryDTO {
   /** Trecho literal da mensagem da pessoa que sustenta a memória. */
   quote?: string | null;
   sourceMessageId?: string | null;
+  /** Memória de um projeto: só entra nos assuntos com o rótulo dele. Sem projeto, é geral. */
+  projectId?: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -243,6 +243,15 @@ export interface MessageDTO {
   createdAt: number;
   /** Mensagem de agente feita em nome desta pessoa ("Tito, em nome de Renato"). */
   onBehalfOfUserId?: string | null;
+  /** Só na mensagem que abre um assunto: o projeto (página da wiki) a que ele pertence. */
+  projectId?: string | null;
+}
+
+/** Projeto: uma página da wiki marcada como projeto. */
+export interface ProjectDTO {
+  id: string;
+  name: string;
+  updatedAt: number;
 }
 
 /** GET /channels/:id/messages */
@@ -294,6 +303,8 @@ export interface JobDTO {
   taskId?: string | null;
   /** "prepare" = preparação automática (só lê e rascunha). */
   mode?: string | null;
+  /** Ajudante temporário do orquestrador: a função que ele cumpre neste trabalho ("Pesquisa"). */
+  helperRole?: string | null;
 }
 
 export interface JobEventDTO {
@@ -323,7 +334,7 @@ export interface ApprovalDTO {
   id: string;
   agentId: string;
   jobId: string | null;
-  kind: "job_start" | "action" | "secret";
+  kind: "job_start" | "action" | "secret" | "decision";
   title: string;
   details: string | null;
   approverUserId: string;
@@ -339,7 +350,24 @@ export interface ApprovalDTO {
   action?: { connectorName: string; tool: string; summary: string } | null;
   /** Pedido de segredo (kind "secret"): para onde o valor digitado vai. Nunca traz o valor. */
   secret?: SecretTargetDTO | null;
+  /** Decisão com opções (kind "decision"). Outra resposta, escrita pela pessoa, vem em `decisionNote`. */
+  decision?: DecisionDTO | null;
 }
+
+export interface DecisionOption {
+  title: string;
+  detail?: string | null;
+}
+
+export interface DecisionDTO {
+  options: DecisionOption[];
+  /** Índice da opção que o agente recomenda. */
+  recommended: number;
+  /** Índice da opção escolhida; null enquanto pendente ou quando a pessoa escreveu outra coisa. */
+  chosen: number | null;
+}
+
+export const DECISION_LIMITS = { minOptions: 2, maxOptions: 4 } as const;
 
 /** Destino de um pedido de segredo. O hub monta a partir do que existe; o texto do agente fica em title/details. */
 export type SecretTargetDTO =
@@ -464,6 +492,8 @@ export interface WikiPageDTO {
   id: string;
   parentId: string | null;
   isFolder: boolean;
+  /** Página de um projeto: aparece na lista de projetos e pode rotular assuntos e memórias. */
+  isProject?: boolean;
   title: string;
   body: string; // vazio nas listagens
   version: number;
@@ -595,16 +625,6 @@ export interface WikiGraphDTO {
   edges: { from: string; to: string }[];
 }
 
-/** POST /api/workspaces/:ws/starter-team */
-export interface StarterTeamResponse {
-  /** Chave do modelo usado: 'agencia' | 'loja' | 'software' | 'servicos' | 'generico'. */
-  template: string;
-  agents: AgentDTO[];
-  channels: ChannelDTO[];
-  createdAgents: number;
-  createdChannels: number;
-}
-
 /** GET/POST /api/telegram/link */
 export interface TelegramLinkDTO {
   botUsername: string;
@@ -685,6 +705,8 @@ export const LEARNED_SKILLS_PER_AGENT = 20;
 export const LEARNED_SKILL_MIN_TOOLS = 3;
 
 export const CHILD_JOB_EXTRA_CAPACITY = 3;
+/** Quantos ajudantes temporários um mesmo trabalho do orquestrador pode chamar. */
+export const MAX_HELPERS_PER_JOB = 8;
 
 export interface JobContextMessage {
   author: string; // nome de exibição
@@ -714,8 +736,6 @@ export interface JobAssignment {
     skills: { name: string; description: string; body: string; learned?: boolean }[];
     /** Guardar procedimentos aprendidos ao fim do trabalho. Opcional: hubs antigos não enviam. */
     learnSkills?: boolean;
-    /** "builder" = agente criador. */
-    systemKind?: "builder" | null;
   };
   /** "prepare" = preparação automática: só lê e rascunha. */
   mode?: string | null;
@@ -724,6 +744,11 @@ export interface JobAssignment {
   origin: JobDTO["origin"];
   /** Job pai (consulta entre agentes / tarefa criada por agente). Opcional: hubs antigos não enviam. */
   parentJobId?: string | null;
+  /**
+   * Ajudante temporário: o trabalho roda com o agente orquestrador, mas com instruções curtas próprias,
+   * sem sessão retomada e sem as ferramentas de assistente. Só existe enquanto o trabalho dura.
+   */
+  helper?: { role: string; orchestratorName: string } | null;
   requestedBy: { userId: string; name: string } | null;
   channel: { id: string; kind: "channel" | "dm"; name: string | null } | null;
   threadRootId: string | null;
@@ -734,7 +759,9 @@ export interface JobAssignment {
    * Memórias do agente e do time. `id` e `removable` servem à revisão automática de memória:
    * só as que não foram escritas por uma pessoa podem ser apagadas por ela.
    */
-  memories: { scope: "agent" | "team"; content: string; id?: string; removable?: boolean; tentative?: boolean }[];
+  memories: { scope: "agent" | "team"; content: string; id?: string; removable?: boolean; tentative?: boolean; /** Memória do projeto deste assunto. */ project?: boolean }[];
+  /** Projeto do assunto em que o trabalho roda. A página dele na wiki tem o mesmo nome. */
+  project?: { id: string; name: string } | null;
   teammates: { handle: string; name: string; role: string | null }[];
   /** Conectores liberados para este agente, com segredos já decifrados. */
   connectors: {

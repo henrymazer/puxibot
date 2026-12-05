@@ -4,6 +4,7 @@
 //
 //   npm run dev
 //   HUB_PORT=8790 WEB_PORT=5180 npm run dev    # portas fixas
+//   OPEN_SIGNUP=true npm run dev               # hub local aceita novas contas sem convite
 //
 // Sem HUB_PORT/WEB_PORT, usa 8787 e 5173, ou a próxima porta livre se estiverem ocupadas.
 import { spawn } from "node:child_process";
@@ -119,7 +120,9 @@ async function main() {
 
   console.log(`[dev] Hub em http://localhost:${hubPort} · interface em http://localhost:${webPort} (abra esta)`);
   console.log("[dev] Ctrl+C encerra os dois.");
-  start("[hub]", bin("wrangler"), ["dev", "--port", String(hubPort)], hubDir);
+  // OPEN_SIGNUP=true npm run dev: libera criar mais contas no hub local sem convite (para testes).
+  const signup = process.env.OPEN_SIGNUP ? ["--var", `OPEN_SIGNUP:${process.env.OPEN_SIGNUP}`] : [];
+  start("[hub]", bin("wrangler"), ["dev", "--port", String(hubPort), ...signup], hubDir);
   start("[web]", process.execPath, [join(root, "scripts", "lib", "vite-dev.mjs")], webDir, {
     HUB_PORT: String(hubPort),
     WEB_PORT: String(webPort),

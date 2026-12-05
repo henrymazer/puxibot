@@ -67,11 +67,11 @@ export function ChatChannelsSettings() {
 
   const replace = (link: ChatLinkDTO) => setLinks((prev) => (prev ? PROVIDERS.map((p) => (p === link.provider ? link : (prev.find((x) => x.provider === p) ?? emptyLink(p)))) : [link]));
 
-  // Agentes com quem a pessoa pode conversar: sem o criador e sem assistentes de outras pessoas; o dela primeiro.
+  // Agentes com quem a pessoa pode conversar: sem assistentes de outras pessoas; o dela primeiro.
   const agents = useMemo(() => {
     const mine = (a: AgentDTO) => (a.isAssistant && a.ownerUserId === me?.userId ? 0 : 1);
     return Object.values(agentsById)
-      .filter((a) => a.systemKind !== "builder" && !isOthersAssistant(a, me))
+      .filter((a) => !isOthersAssistant(a, me))
       .sort((a, b) => mine(a) - mine(b) || a.name.localeCompare(b.name, "pt-BR"));
   }, [agentsById, me]);
 

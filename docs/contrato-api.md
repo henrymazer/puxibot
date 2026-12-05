@@ -49,7 +49,6 @@ Login: no máximo 10 tentativas por e-mail e 30 por IP (`CF-Connecting-IP`) a ca
 | GET/POST/PATCH/DELETE | `/api/workspaces/:ws/sectors[/:id]` | Admin para escrever. `{ name, leadUserId? }`. GET lista → `{ items: SectorDTO[] }`; GET/PATCH → `SectorDTO`; POST → `SectorDTO` (201); DELETE → 204. |
 | GET | `/api/workspaces/:ws/search?q=` | `{ messages, tasks, wikiPages, files }` (`SearchResultsDTO`; LIKE, máx. 20 por tipo; respeita canais que a pessoa enxerga; `wikiPages` sem `body`) |
 | POST | `/api/workspaces/:ws/feedback` | `{ body }` → `{ id, createdAt, channelId, messageId }` (201). Grava e, se existir o canal `feedbacks` (ou `feedback`), publica nele como mensagem da pessoa (`**Feedback:** …`), passando pelo roteamento — só se a pessoa enxerga esse canal (privado sem ela: só grava; `channelId`/`messageId` = `null`). |
-| POST | `/api/workspaces/:ws/starter-team` | Admin. `{ business }` (texto livre ou chave `agencia`/`loja`/`software`/`servicos`/`generico`) → `StarterTeamResponse`. Cria 3–5 agentes do ramo, canais sugeridos e coloca os agentes nos canais. Idempotente (não duplica handles nem canais): 201 se criou algo, 200 se não. |
 
 ## Tokens e runners
 
@@ -249,6 +248,10 @@ Base `/api/tool`, autenticada com token de job. O agente do token é o ator. Cad
 | `salvar_no_drive` | POST `/api/tool/files` (multipart) | drive:write |
 | `listar_time` | GET `/api/tool/team` (pessoas e agentes, com função) | agents:read |
 | `consultar_agente` | POST `/api/tool/agents/:handle/ask` `{ prompt }` → cria job filho e espera (long-poll, até o timeout) → `{ text }`. Respeita `agentsCanConsult` do alvo, `callableAgents*` do chamador e o "quem pode falar" do alvo para a pessoa por quem o chamador age (403 `consult_denied`). | agents:write |
+| `delegar` | POST `/api/tool/delegate` `{ role, goal, limits?, delivery? }` → cria um job filho do **mesmo agente** com `helperRole = role` (ajudante temporário) e espera → `{ report, status, jobId, role }`. O hub monta o pedido: objetivo, palavras literais de quem pediu (lidas do job raiz), limites e entrega. Só o assistente pessoal (orquestrador) delega; ajudante não delega nem usa as ferramentas de assistente (403 `delegate_denied` / `assistant_only`); até 8 ajudantes por job (409 `delegate_limit`). O ajudante não conta em `maxConcurrentJobs`, não retoma sessão e tem as mesmas permissões e checagens de ação do agente. | só assistente |
+| `preparar_configuracao` / `propor_configuracao` | GET `/api/tool/setup/catalog` (o runner junta o guia da conversa, que fica fora do prompt) e POST `/api/tool/setup/plan` `{ summary, memories?, wikiPages?, routines?, skills?, connectors? }` → grava o rascunho do plano para a pessoa revisar (`setup.plan.upserted`); nada é criado até ela aplicar. Rotina sem `agent`, skill e conector que nenhum agente do plano usa ficam com o orquestrador. Ajudante não usa (403 `orchestrator_only`). | só assistente |
+| `pedir_decisao` | POST `/api/tool/decisions` `{ question, context?, options: [{ title, detail? }] (2 a 4), recommended? }` → aprovação `kind: "decision"` para quem pediu o trabalho; o agente acompanha por GET `/api/tool/approvals/:id` (`decision.chosen` = índice escolhido; sem ele, a resposta escrita vem em `decisionNote`; `rejected` = dispensada). A pessoa responde em POST `/approvals/:id/decide` `{ decision, option? | note? }`. Ajudante e preparação automática não pedem decisão (403 `decision_denied` / `prepare_read_only`). | sempre |
+| `lembrar` (projeto) | Em POST `/api/tool/memories`, num assunto com rótulo de projeto a memória ganha `projectId` do projeto; `general: true` guarda como geral. Memória com `projectId` só entra em `JobAssignment.memories` (com `project: true`) nos trabalhos de assuntos daquele projeto. | memory:write |
 | `pedir_aprovacao` | POST `/api/tool/approvals` `{ title, details }` → cria aprovação `action`; GET `/api/tool/approvals/:id` para aguardar a decisão. | sempre permitido |
 | `pedir_segredo` | POST `/api/tool/secret-requests` `{ label, reason, url?, target: { kind: 'vault', name, site, username? } \| { kind: 'connector', connector } }` → `ApprovalDTO` com `kind = 'secret'`; GET `/api/tool/approvals/:id` para aguardar. O valor nunca volta. | sempre permitido |
 | `criar_agente`, `criar_rotina` | POST `/api/tool/agents`, POST `/api/tool/routines` | só assistente pessoal (age como o dono) |
@@ -365,3 +368,11 @@ Notas de implementação do hub:
 - Ações de agente pela API de ferramentas gravam `onBehalfOfUserId` = `requestedByUserId` do job (mensagens, tarefas, comentários, memórias, arquivos, wiki).
 - Runner: `{"type":"ping"}` recebe `{"type":"pong"}`; o navegador pode mandar `ping` como keepalive (sem resposta).
 - Job: o aviso `no_runner` sai uma vez por job (coluna `jobs.no_runner_notified_at`, migração `0002`) para quem pediu, ou para o responsável quando não há pedido humano.
+
+## Assuntos e projetos
+
+- **Assunto**: na DM com o assistente pessoal (orquestrador), cada mensagem solta de uma pessoa abre um assunto. O job nasce com `threadRootId` = id dessa mensagem, a resposta é publicada na thread dela e a `sessionKey` é própria do assunto. Responder dentro da thread continua o mesmo assunto.
+- **Projeto**: uma página da wiki com `isProject`. `GET /projects` → `{ items: ProjectDTO[] }`; `POST /projects` `{ name }` cria a página (ou reaproveita a que já tem esse título).
+- **Rótulo**: `PATCH /messages/:id` `{ projectId | null }` na mensagem que abre o assunto (`MessageDTO.projectId`). O job de um assunto rotulado leva `JobAssignment.project = { id, name }`.
+- **Memória de projeto**: `PATCH /memories/:mid` e `PATCH /agents/:id/memories/:mid` aceitam `{ content?, projectId? }` (`null` = geral).
+- **Plano com projeto**: `SetupPlan.project` (nome). Ao aplicar, cria a página do projeto com o resumo, guarda as memórias do plano no projeto e rotula o assunto em que o plano foi proposto.

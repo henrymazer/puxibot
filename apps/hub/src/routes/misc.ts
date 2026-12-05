@@ -10,10 +10,9 @@ import { canSeeChannel } from "../domain/channels";
 import { routeMessage } from "../domain/routing";
 import type { ChannelRow } from "../domain/rows";
 import { searchWorkspace } from "../domain/search";
-import { createStarterTeam } from "../domain/starterTeam";
 import { getWorkspaceRow } from "../domain/workspaces";
 
-/** /api/workspaces/:ws/search, /feedback, /starter-team */
+/** /api/workspaces/:ws/search, /feedback */
 export const miscRoutes = new Hono<WsEnv>();
 
 miscRoutes.get("/search", async (c) => {
@@ -45,14 +44,4 @@ miscRoutes.post("/feedback", async (c) => {
     await routeMessage(hub, { channel, message, userId, mentionedAgents: [], routerEnabled: bool(workspace?.router_enabled) });
   }
   return c.json({ id, createdAt: now, channelId: messageId ? channel!.id : null, messageId }, 201);
-});
-
-const starterSchema = z.object({ business: z.string().trim().min(1).max(200) });
-
-/** Time inicial a partir da área de atuação (marketing, comércio, tecnologia, serviços ou genérico). Admin. Idempotente. */
-miscRoutes.post("/starter-team", async (c) => {
-  assertAdmin(c, "Só admins montam o time inicial.");
-  const { business } = await readBody(c, starterSchema);
-  const result = await createStarterTeam(c.get("hub"), c.get("userId"), business);
-  return c.json(result, result.createdAgents > 0 || result.createdChannels > 0 ? 201 : 200);
 });

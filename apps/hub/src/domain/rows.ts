@@ -106,7 +106,6 @@ export interface AgentRow {
   created_at: number;
   updated_at: number;
   trust_mode: AgentDTO["trustMode"];
-  system_kind: AgentDTO["systemKind"];
   learn_skills: number;
 }
 
@@ -152,6 +151,7 @@ export interface MessageRow {
   deleted_at: number | null;
   created_at: number;
   on_behalf_of_user_id: string | null;
+  project_id?: string | null;
 }
 
 export interface RunnerRow {
@@ -201,6 +201,7 @@ export interface JobRow {
   mode?: string | null;
   reply_via?: "telegram" | "whatsapp" | null;
   reply_to?: string | null;
+  helper_role?: string | null;
 }
 
 export interface JobEventRow {
@@ -229,6 +230,9 @@ export interface ApprovalRow {
   scope?: ApprovalDTO["scope"];
   /** Só em kind 'secret': JSON de SecretTargetDTO. */
   secret_target?: string | null;
+  /** Só em kind 'decision': JSON `{ options, recommended }`. */
+  options_json?: string | null;
+  chosen_option?: number | null;
 }
 
 export interface NotificationRow {
@@ -341,7 +345,6 @@ export function toAgentDTO(
     maxPrsPerHour: r.max_prs_per_hour,
     status: r.status,
     trustMode: r.trust_mode === "auto" ? "auto" : "ask",
-    systemKind: r.system_kind === "builder" ? "builder" : null,
     learnSkills: r.learn_skills !== 0,
     toolPerms: extra.toolPerms,
     skillIds: extra.skillIds,
@@ -374,6 +377,7 @@ export function toMessageDTO(
     editedAt: r.edited_at,
     deleted,
     createdAt: r.created_at,
+    projectId: r.project_id ?? null,
     onBehalfOfUserId: r.on_behalf_of_user_id ?? null,
   };
 }
@@ -418,6 +422,7 @@ export function toJobDTO(r: JobRow): JobDTO {
     waitingForRunner: r.status === "queued" && r.waiting_for_runner === 1,
     taskId: r.task_id ?? null,
     mode: r.mode ?? null,
+    helperRole: r.helper_role ?? null,
   };
 }
 
@@ -434,12 +439,19 @@ function parseSecretTarget(raw: string | null | undefined): ApprovalDTO["secret"
   }
 }
 
+function parseDecision(r: ApprovalRow): ApprovalDTO["decision"] {
+  const d = parseJson<{ options: { title: string; detail?: string | null }[]; recommended: number } | null>(r.options_json ?? null, null);
+  if (!d || !Array.isArray(d.options)) return null;
+  return { options: d.options, recommended: d.recommended, chosen: r.chosen_option ?? null };
+}
+
 export function toApprovalDTO(r: ApprovalRow, action?: ApprovalDTO["action"]): ApprovalDTO {
   return {
     actionId: r.action_id ?? null,
     scope: r.scope ?? null,
     ...(action ? { action } : {}),
     ...(r.kind === "secret" ? { secret: parseSecretTarget(r.secret_target) } : {}),
+    ...(r.kind === "decision" ? { decision: parseDecision(r) } : {}),
     id: r.id,
     agentId: r.agent_id,
     jobId: r.job_id,
@@ -533,6 +545,7 @@ export interface WikiPageRow {
   on_behalf_of_user_id: string | null;
   created_at: number;
   updated_at: number;
+  is_project?: number;
 }
 
 export interface WikiRevisionRow {
@@ -584,6 +597,7 @@ export interface MemoryRow {
   status?: "confirmed" | "tentative";
   quote?: string | null;
   source_message_id?: string | null;
+  project_id?: string | null;
 }
 
 export interface SkillRow {
@@ -658,6 +672,7 @@ export function toWikiPageDTO(r: WikiPageRow, withBody = true): WikiPageDTO {
     id: r.id,
     parentId: r.parent_id,
     isFolder: bool(r.is_folder),
+    isProject: r.is_project === 1,
     title: r.title,
     body: withBody ? r.body : "",
     version: r.version,
@@ -711,6 +726,7 @@ export function toMemoryDTO(r: MemoryRow): MemoryDTO {
     status: r.status === "tentative" ? "tentative" : "confirmed",
     quote: r.quote ?? null,
     sourceMessageId: r.source_message_id ?? null,
+    projectId: r.project_id ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };

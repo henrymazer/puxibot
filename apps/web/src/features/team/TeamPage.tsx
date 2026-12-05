@@ -48,9 +48,8 @@ export function TeamPage() {
 
   // Quem não é admin não vê a aba de governança, mesmo se ela ficou salva.
   const current: View = view === "governanca" && !admin ? "lista" : view;
-  // O agente criador de cada pessoa é só dela (e aparece na tela "Montar com o criador").
   const agentList = useMemo(
-    () => Object.values(agents).filter((a) => a.systemKind !== "builder").sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
+    () => Object.values(agents).sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
     [agents],
   );
   const memberList = useMemo(() => Object.values(members).sort((a, b) => a.name.localeCompare(b.name, "pt-BR")), [members]);
@@ -75,10 +74,10 @@ export function TeamPage() {
             <IconButton label="Convidar pessoas" onClick={() => setDialog("invite")} disabled={!admin} className="sm:hidden">
               <UserPlus className="size-4" />
             </IconButton>
-            <Button variant="secondary" size="sm" icon={<Wand2 className="size-4" />} onClick={() => navigate(paths.setup(ws))} className="max-sm:hidden" title="Conte como você trabalha e o criador propõe agentes, canais e rotinas">
-              Montar com o criador
+            <Button variant="secondary" size="sm" icon={<Wand2 className="size-4" />} onClick={() => navigate(paths.setup(ws))} className="max-sm:hidden" title="Conte como você trabalha e o Puxi propõe o que guardar">
+              Contar como você trabalha
             </Button>
-            <IconButton label="Montar com o criador" onClick={() => navigate(paths.setup(ws))} className="sm:hidden">
+            <IconButton label="Contar como você trabalha" onClick={() => navigate(paths.setup(ws))} className="sm:hidden">
               <Wand2 className="size-4" />
             </IconButton>
             <Button variant="primary" size="sm" icon={<Plus className="size-4" />} onClick={() => setDialog("agent")}>

@@ -27,7 +27,8 @@ describe("plano do agente criador", () => {
     expect(planSummary(plan)).toBe("2 agentes, 2 canais, 2 rotinas, 1 skill, 1 página da wiki, 1 memória do time e 2 conexões");
     expect(planSummary({ ...plan, channels: [], routines: [], skills: [], wikiPages: [], memories: [], connectors: [], agents: [plan.agents[0]!] })).toBe("1 agente");
     expect(planHasContent(plan)).toBe(true);
-    expect(planHasContent({ ...plan, agents: [], channels: [], routines: [], skills: [], wikiPages: [] })).toBe(false);
+    expect(planHasContent({ ...plan, agents: [], channels: [], routines: [], skills: [], wikiPages: [] })).toBe(true);
+    expect(planHasContent({ ...plan, agents: [], channels: [], routines: [], skills: [], wikiPages: [], memories: [], connectors: [] })).toBe(false);
   });
 
   it("tirar um agente tira as rotinas dele e deixa o plano válido", () => {

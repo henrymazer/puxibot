@@ -43,7 +43,6 @@ routineRoutes.put("/agents/:id/proactive", async (c) => {
   if (agent.owner_user_id !== c.get("userId") && !(isAdmin(c) && !body.enabled)) {
     throw forbidden("Só o responsável pelo agente liga a preparação automática (admins podem desligar).");
   }
-  if (agent.system_kind === "builder") throw forbidden("O agente criador não tem preparação automática.");
   const row = await setProactive(c.get("hub"), agent, body);
   return c.json({ routine: row ? toRoutineDTO(row) : null });
 });

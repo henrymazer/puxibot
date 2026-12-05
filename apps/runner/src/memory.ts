@@ -60,7 +60,7 @@ const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[...cor
 
 /** Vale a pena pedir um procedimento? Só em trabalho pedido por pessoa, com vários passos. */
 export function shouldLearnSkill(a: JobAssignment, toolEvents: string[]): boolean {
-  return a.agent.learnSkills !== false && a.origin === "user" && a.mode !== "prepare" && a.agent.systemKind !== "builder" && toolEvents.length >= LEARNED_SKILL_MIN_TOOLS;
+  return a.agent.learnSkills !== false && a.origin === "user" && a.mode !== "prepare" && toolEvents.length >= LEARNED_SKILL_MIN_TOOLS;
 }
 
 export function buildMemoryReviewPrompt(a: JobAssignment, resultText: string, opts: ReviewOptions = {}): MemoryReviewPrompt {

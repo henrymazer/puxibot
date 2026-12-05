@@ -307,7 +307,8 @@ export class JobManager {
 
     try {
       const skills = await writeSkills(workdir, adapter.skillsDir, a.agent.skills);
-      const session = this.sessions.get(a.sessionKey, job.cli);
+      // Ajudante temporário começa sempre do zero e não deixa sessão guardada.
+      const session = a.helper ? null : this.sessions.get(a.sessionKey, job.cli);
       let result = await this.runOnce(job, adapter, workdir, runDir, skills, session?.sessionId ?? null, session?.updatedAt ?? null);
       if (result && !result.ok && result.resumeFailed && session && !job.cancelled && !job.timedOut && !job.returned) {
         log.warn(`job ${a.jobId}: sessão ${session.sessionId} não existe mais; começando uma nova`);
@@ -329,7 +330,7 @@ export class JobManager {
         this.fail(job, code, friendlyError(code, job.cli, result.error));
         return;
       }
-      if (result.sessionId) this.sessions.set(a.sessionKey, { cli: job.cli, sessionId: result.sessionId, updatedAt: Date.now() });
+      if (result.sessionId && !a.helper) this.sessions.set(a.sessionKey, { cli: job.cli, sessionId: result.sessionId, updatedAt: Date.now() });
       this.release(job);
       this.opts.send({
         type: "job.done",
@@ -357,6 +358,8 @@ export class JobManager {
    */
   private async reviewMemory(job: ActiveJob, adapter: CliAdapter, workdir: string, runDir: string, skills: string[], resultText: string): Promise<void> {
     const a = job.assignment;
+    // Ajudante não conversou com ninguém: não há fala de pessoa de onde tirar memória.
+    if (a.helper) return;
     const cfg = this.opts.config.memory;
     const learnSkill = this.opts.config.skills?.learn !== false && shouldLearnSkill(a, job.toolEvents);
     const reviewMemory = cfg?.auto !== false && a.agent.toolPerms.memory === "write";
@@ -429,7 +432,6 @@ export class JobManager {
       PUXIBOT_JOB_TOKEN: a.jobToken,
       PUXIBOT_TOOL_PERMS: JSON.stringify(a.agent.toolPerms),
       PUXIBOT_AGENT_IS_ASSISTANT: a.agent.isAssistant ? "1" : "0",
-      PUXIBOT_AGENT_KIND: a.agent.systemKind ?? "",
       PUXIBOT_CHANNEL_ID: a.channel?.id ?? "",
     };
     const folders = mode === "folders" ? folderAccess(this.opts.config, workdir) : undefined;

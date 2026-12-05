@@ -21,7 +21,7 @@ export function WorkspaceMark({ name, className }: { name: string; className?: s
   );
 }
 
-export function WorkspaceMenu() {
+export function WorkspaceMenu({ compact = false }: { compact?: boolean } = {}) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const workspaces = useSession((s) => s.workspaces);
@@ -44,14 +44,16 @@ export function WorkspaceMenu() {
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 text-left hover:bg-sidebar-hover"
+        aria-label={compact ? `Workspace ${current?.name ?? ""}` : undefined}
+        title={compact ? current?.name : undefined}
+        className={cn("flex h-11 items-center gap-2 rounded-md px-1.5 text-left hover:bg-sidebar-hover", !compact && "min-w-0 flex-1")}
       >
         <WorkspaceMark name={current?.name ?? "T"} />
-        <span className="min-w-0 flex-1">
+        <span className={cn("min-w-0 flex-1", compact && "hidden")}>
           <span className="block truncate text-sm font-semibold">{current?.name}</span>
           <span className="block truncate text-xs text-muted">{current?.kind === "personal" ? "Individual" : "Equipe"}</span>
         </span>
-        <ChevronsUpDown className="size-4 shrink-0 text-muted" aria-hidden />
+        {!compact && <ChevronsUpDown className="size-4 shrink-0 text-muted" aria-hidden />}
       </button>
       <Popover open={open} onClose={() => setOpen(false)} anchor={anchor} label="Workspaces" className="w-80 py-1.5">
         <div className="px-3 pt-1 pb-1.5 text-xs text-muted">{user?.email}</div>

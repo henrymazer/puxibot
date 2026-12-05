@@ -62,6 +62,8 @@ export interface CreateJobInput {
   /** Canal de conversa externo por onde o pedido chegou; a resposta volta por ele. */
   replyVia?: "telegram" | "whatsapp" | null;
   replyTo?: string | null;
+  /** Ajudante temporário do orquestrador (veja domain/delegate.ts). */
+  helperRole?: string | null;
 }
 
 /** Trabalho que ninguém pediu: rotina, ou agente sem pedido humano na cadeia. */
@@ -78,7 +80,8 @@ export async function createJob(ctx: HubCtx, input: CreateJobInput): Promise<Job
   const db = ctx.env.DB;
   const now = Date.now();
   // Preparação automática não altera nada fora do Puxibot, então não pede aprovação para começar.
-  const needsApproval = isSelfStarted(input) && input.agent.self_start_policy === "ask" && input.mode !== "prepare";
+  // Ajudante do orquestrador também não: o trabalho que o chamou já passou por essa checagem.
+  const needsApproval = isSelfStarted(input) && input.agent.self_start_policy === "ask" && input.mode !== "prepare" && !input.helperRole;
   const job: JobRow = {
     id: newId(),
     workspace_id: ctx.wsId,
@@ -112,14 +115,15 @@ export async function createJob(ctx: HubCtx, input: CreateJobInput): Promise<Job
     mode: input.mode ?? null,
     reply_via: input.replyVia ?? null,
     reply_to: input.replyTo ?? null,
+    helper_role: input.helperRole ?? null,
   };
   const statements = [
     stmt(
       db,
       `INSERT INTO jobs (id, workspace_id, agent_id, channel_id, thread_root_id, trigger_message_id, origin,
          requested_by_user_id, parent_job_id, routine_id, prompt, status, attempts, input_tokens, output_tokens, created_at, task_id,
-         mode, reply_via, reply_to)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?)`,
+         mode, reply_via, reply_to, helper_role)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?, ?)`,
       job.id,
       job.workspace_id,
       job.agent_id,
@@ -137,6 +141,7 @@ export async function createJob(ctx: HubCtx, input: CreateJobInput): Promise<Job
       job.mode ?? null,
       job.reply_via ?? null,
       job.reply_to ?? null,
+      job.helper_role ?? null,
     ),
   ];
   let approval: ApprovalRow | null = null;
@@ -209,10 +214,7 @@ export async function requestAgentWork(ctx: HubCtx, req: AgentWorkRequest): Prom
   const db = ctx.env.DB;
   const { agent } = req;
   let blocked: string | null = null;
-  if (agent.system_kind === "builder" && req.channel.kind !== "dm") {
-    // O agente criador só trabalha na conversa com a pessoa dona dele (tela "Montar com o criador").
-    blocked = `${agent.name} só conversa na tela “Montar com o criador”.`;
-  } else if (agent.status === "paused") {
+  if (agent.status === "paused") {
     blocked = `${agent.name} (@${agent.handle}) está pausado e não vai responder agora.`;
   } else if (!(await canTalkTo(db, agent, req.userId))) {
     blocked = agent.is_assistant
